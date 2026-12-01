@@ -1,0 +1,19 @@
+{
+  "packFormatVersion": 1,
+  "uuid": "pvzge.pvp",
+  "name": "PvP 对战",
+  "version": "0.4.24",
+  "description": "双人 PvP：一方种植物，一方用脑子放僵尸。局域网联机（需运行 pvp-helper），每个世界有自己的僵尸与场景道具。",
+  "author": "pvzge-pvp",
+  "gameVersion": "0.16.27",
+  "minGpNextVersion": "1.5.5",
+  "apiVersion": 2,
+  "capabilities": ["js"],
+  "requiredGpNextFeatures": ["runtime.jsModding"],
+  "js": {
+    "entry": "scripts/main.js",
+    "startup": false,
+    "reloadable": true,
+    "requiresTrustedExecution": true
+  }
+}

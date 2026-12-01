@@ -1,0 +1,19 @@
+{
+  "packFormatVersion": 1,
+  "uuid": "pvzge.pvp-probe",
+  "name": "PvP 探测器 v3",
+  "version": "0.3.0",
+  "description": "PvP 模组开发用（v3）：导出原生僵尸卡片、选卡界面和图鉴头像的实现，结果写入 gp-next/mod-data/pvzge.pvp/probe。不改存档。",
+  "author": "pvzge-pvp",
+  "gameVersion": "0.16.27",
+  "minGpNextVersion": "1.5.5",
+  "apiVersion": 2,
+  "capabilities": ["js"],
+  "requiredGpNextFeatures": ["runtime.jsModding"],
+  "js": {
+    "entry": "scripts/main.js",
+    "startup": false,
+    "reloadable": true,
+    "requiresTrustedExecution": true
+  }
+}

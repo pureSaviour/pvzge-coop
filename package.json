@@ -1,0 +1,19 @@
+{
+  "name": "pvzge-pvp",
+  "version": "0.2.1",
+  "private": true,
+  "description": "PvZ Gardendless 双人 PvP 联机模组（GP-Next JS 模组 + 局域网联机助手）",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/",
+    "helper": "node helper/src/index.js",
+    "bot": "node tools/bot-peer.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

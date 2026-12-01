@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>PvP 模组测试台</title>
+<style>
+  body { margin: 0; background: #111; height: 100vh; display: flex; align-items: center; justify-content: center; font: 13px sans-serif; color: #ccc; }
+  #GameCanvas { width: 1100px; height: 620px; background: linear-gradient(90deg, #4a3b2a 0 22%, #5d8a2e 22% 90%, #3e4f2a 90%); border: 2px solid #333; }
+  #bar { position: fixed; left: 8px; bottom: 8px; display: flex; gap: 8px; }
+  #bar button { padding: 4px 10px; }
+  #log { position: fixed; right: 8px; bottom: 8px; width: 380px; max-height: 160px; overflow: auto; font: 11px monospace; color: #8c8; }
+</style>
+</head>
+<body>
+<canvas id="GameCanvas" width="1100" height="620"></canvas>
+<div id="bar"><button id="loaded">模拟：进入关卡</button><span id="ents"></span></div>
+<div id="log"></div>
+<script type="module">
+// Runs the built mod against a fake GP-Next context. Not part of the shipped mod.
+import { fakeGame } from '/test/fakeGame.js';
+
+const logEl = document.getElementById('log');
+const log = (...a) => { logEl.textContent += a.join(' ') + '\n'; logEl.scrollTop = 1e9; console.log(...a); };
+const game = fakeGame();
+const levelListeners = [];
+const defs = new Map();
+let state = { available: false, phase: 'outside', running: false };
+const stateWatchers = [];
+
+// Minimal fake `cc`: KeyListener.GoToGame + the level-state holder used by the game's "play local level".
+const holder = { levelData: null, thisLevelsID: [], nextLevelsID: [] };
+const KeyListener = {
+  isInGame: false,
+  darken: async () => {},
+  GoToGame: async levels => {
+    log('GoToGame:', levels[0][0].objdata.Name, '(' + levels[0].length + ' objects, holder set: ' + (holder.levelData === levels[0]) + ')');
+    setTimeout(() => document.getElementById('loaded').click(), 600);
+  },
+};
+const fakeCc = {
+  director: { getScene: () => ({ name: KeyListener.isInGame ? 'inGameScene' : 'worldMapScene', getComponentInChildren: () => null, getComponentsInChildren: () => [] }), isPaused: () => false },
+  js: { getClassByName: n => (n === 'KeyListener' ? KeyListener : null), _registeredClassNames: { LevelStateHolder: holder } },
+  find: () => null,
+  isValid: () => true,
+};
+
+const ctx = {
+  ...game.ctx,
+  files: { own: () => ({ readText: p => fetch('/dist/pvzge.pvp/' + p).then(r => (r.ok ? r.text() : null)) }) },
+  zombies: { listTypeEntries: () => [] },
+  settings: { defineSchema: async () => {}, get: async () => '测试台' },
+  controls: { definePanel: () => {} },
+  runtime: { ...game.ctx.runtime, onDispose: () => {} },
+  log: { info: m => log(m), warn: m => log('WARN', m), error: m => log('ERR', m) },
+  unsafe: { engine: { getCc: () => fakeCc } },
+  ui: { toast: m => log('toast', m) },
+  game: {
+    getState: () => state,
+    watchState: (fn, o) => { stateWatchers.push(fn); if (o?.emitInitial) fn({ current: state }); return () => {}; },
+  },
+  levels: {
+    getOriginalDefinition: name => ({ LevelData: [{ objclass: 'LevelDefinition', objdata: { Name: name } }] }),
+    getDefinition: name => defs.get(name) || null,
+    mutateDefinition: (name, fn) => { defs.set(name, fn(defs.get(name))); log('mutate', name, JSON.stringify(defs.get(name)).slice(0, 120)); return defs.get(name); },
+    onLevelLoaded: fn => { levelListeners.push(fn); return () => levelListeners.splice(levelListeners.indexOf(fn), 1); },
+  },
+};
+
+document.getElementById('loaded').onclick = () => {
+  const name = holder.levelData?.[0]?.objdata?.Name || [...defs.keys()].pop();
+  KeyListener.isInGame = true;
+  state = { available: true, phase: 'running', running: true };
+  for (const fn of [...levelListeners]) fn({ levelName: name });
+  for (const fn of stateWatchers) fn({ current: state });
+  log('level loaded', name);
+};
+setInterval(() => { document.getElementById('ents').textContent = '本地实体: ' + [...game.ents.values()].map(e => e.codename + '@' + e.lane + ',' + e.col).join(' '); }, 500);
+let lastFrame = performance.now();
+function tick(now) {
+  if (state.running) game.tick(Math.min((now - lastFrame) / 1000, 0.1));
+  lastFrame = now;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+window.__PVP_HELPER_URL__ = 'ws://127.0.0.1:' + (new URLSearchParams(location.search).get('helper') || '47800') + '/';
+const mod = await import('/dist/pvzge.pvp/scripts/main.js');
+await mod.setup(ctx);
+window.__harness = { game, ctx, defs };
+log('mod loaded');
+</script>
+</body>
+</html>

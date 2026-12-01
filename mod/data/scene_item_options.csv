@@ -1,0 +1,15 @@
+# 道具上拉菜单。选项可覆盖 cost、cooldown_s、unlock_s、entity_type 与 param，行序即菜单顺序。
+world,item_id,option_id,name_zh,cost,cooldown_s,unlock_s,entity_type,param
+dark,fog,1,*1,1,,,,1
+dark,fog,2,*2,2,,,,2
+dark,fog,3,*3,3,,,,3
+dark,fog,4,*4,4,,,,4
+dark,fog,5,*5,5,,,,5
+dark,potions,speed,加速药水,,,,zombiepotion_speed,
+dark,potions,toughness,坚韧药水,,,,zombiepotion_toughness,
+dark,potions,invisibility,隐身药水,,,,zombiepotion_invisibility,
+dino,dinosaur,raptor,迅猛龙,1,20,30,raptor,
+dino,dinosaur,stego,剑龙,1,25,30,stego,
+dino,dinosaur,ptero,翼龙,2,25,60,ptero,
+dino,dinosaur,ankylo,甲龙,2,30,60,ankylo,
+dino,dinosaur,tyranno,霸王龙,3,40,120,tyranno,

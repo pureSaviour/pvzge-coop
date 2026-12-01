@@ -1,0 +1,14 @@
+# 场景道具，消耗场景资源（scene_energy，0-5 格）。僵尸方放在左下角的原生道具槽里（最多 5 个）。
+# target: lane = 点击一行；cell = 点击一格（列须 ≥ min_col）；none = 点击道具立即生效
+# handler: dino = 召唤恐龙（entity_type 为恐龙类型）；potion = 投放僵尸药水（entity_type 为药水类型）
+#          sandstorm = 从所选行的底线释放沙尘暴，把这一行至多 3 只僵尸带到 param 列（列号从 0 开始，3 = 第 4 列），血量不变
+#          necromancy = 在 param 列右侧随机生成 3 块墓碑（entity_type 为墓碑类型），然后所有墓碑生成随机僵尸
+# texture: 道具槽贴图（模组内 png，留空则用 icon 列的 emoji）
+# fog 的 param 是每次增加的列数，从右向左扩展，最多覆盖五列；选项在 scene_item_options.csv，placements 是一次付费可放置的数量。
+# option_cooldowns=1 为每个选项保留独立冷却；留空表示整张道具共享冷却。
+world,item_id,name_zh,icon,cost,cooldown_s,unlock_s,target,min_col,handler,entity_type,param,order,texture,placements,option_cooldowns
+egypt,sandstorm,沙尘暴,🌪️,2,25,30,lane,0,sandstorm,,3,1,assets/egypt/sandstorm.png
+egypt,raise_dead,召唤亡灵,🪦,3,45,60,none,0,necromancy,gravestone_egypt,3,2,assets/egypt/raise_dead.png
+dark,fog,迷雾,🌫️,1,0,0,none,0,fog,,,1,assets/dark/fog.png
+dark,potions,僵尸药水,🧪,1,15,0,cell,0,potion,,,2,assets/dark/potions.png,3
+dino,dinosaur,召唤恐龙,🦖,1,20,30,lane,0,dino,,,1,assets/dino/dinosaur.png,1,1

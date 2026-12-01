@@ -1,0 +1,9 @@
+# 场景资源。所有世界共用 resource_id = scene_energy，名称和图标按世界区分；没有配置的世界不显示场景资源。
+# 数量为 0-5 格，僵尸方显示在原生「叶绿素」槽里。
+# start: 开局数量；max: 上限（最多 5）；passive_per_30s: 每 30 秒自动获得；
+# kill_plant_ratio: 僵尸吃掉植物时获得 植物阳光价值 × 系数（四舍五入）；mower_bonus: 推掉一台割草机获得
+# texture: 模组内的图标贴图（png，留空则用 icon 列的 emoji 画一个）
+world,resource_id,name_zh,name_en,icon,start,max,passive_per_30s,kill_plant_ratio,mower_bonus,texture
+egypt,scene_energy,绷带,Bandage,🩹,1,5,1,0.01,1,assets/egypt/bandage.png
+dark,scene_energy,魔力,Mana,🧪,1,5,1,0.01,1,
+dino,scene_energy,野性,Wildness,🦖,1,5,1,0.01,1,
