@@ -124,9 +124,10 @@ test('buffered frames preserve motion between irregular arrivals and play short 
   replica.onMessage({ k: M.REMOVED, frame: 4, at: .31, id: 'z:1', effect: 'mower', position: [1, 7.37] });
   replica.onMessage({ k: M.SNAP, frame: 5, at: .5, ents: [] });
   replica.onMessage({ k: M.SNAP, frame: 3, at: .25, ents: [entity(9)] });
-  game.tick(.12);
+  game.tick(.095); // .28, halfway from the last snapshot to contact
   assert.equal(removed, undefined);
-  game.tick(.01);
+  assert.ok(Math.abs(position - 7.435) < 1e-6, 'walk up to the collision instead of teleporting on death');
+  game.tick(.035);
   assert.equal(removed.effect, 'mower');
   assert.equal(position, 7.37);
 });
@@ -154,6 +155,89 @@ test('a sandstorm position step stays discrete and a resume snapshot restores an
   assert.equal(x, 6);
   game.tick(.15);
   assert.deepEqual(played, [[2, .25]]);
+});
+
+test('motion can approach a projectile hit without applying damage early or sliding across a sandstorm step', async t => {
+  const game = fakeGame();
+  let x;
+  const engine = { trackReplicaZombie: () => ({
+    position: value => { x = value; }, applyHealth: update => update(), close() {},
+  }) };
+  const replica = new Replica({ ctx: game.ctx, engine, send() {} });
+  t.after(() => replica.stop());
+  replica.begin();
+  const zombie = (boardX, hp) => packEntity({ id: 'z:1', kind: 'zombie', type: 'mummy', lane: 1, col: Math.round(boardX), boardX, hp });
+  replica.onMessage({ k: M.SNAP, frame: 1, at: 0, ents: [zombie(8, 100)] });
+  await flush();
+  replica.onMessage({ k: M.IMPACT, frame: 2, at: .1, e: zombie(7.8, 75) });
+  replica.onMessage({ k: M.MOVED, frame: 3, at: .2, ents: [zombie(5, 75)] });
+  replica.onMessage({ k: M.SNAP, frame: 4, at: .25, ents: [zombie(5, 75)] });
+  game.tick(.3);
+  assert.ok(Math.abs(x - 7.9) < 1e-6);
+  assert.equal(game.find('zombie')[0].hp, 100);
+  game.tick(.1);
+  assert.equal(x, 7.8);
+  assert.equal(game.find('zombie')[0].hp, 75);
+  game.tick(.05);
+  assert.equal(x, 5);
+});
+
+test('a short action reaches the renderer before a later snapshot in the same tick', async t => {
+  const game = fakeGame();
+  const actions = [];
+  const engine = { trackReplicaZombie: () => ({
+    position: (_x, _lane, _pose, visual) => actions.push(visual.animation[0]),
+    applyHealth: update => update(), close() {},
+  }) };
+  const replica = new Replica({ ctx: game.ctx, engine, send() {} });
+  t.after(() => replica.stop());
+  replica.begin();
+  const walk = id => packEntity({ id: 'z:1', kind: 'zombie', type: 'mummy', lane: 1, col: 5,
+    boardX: 5, animation: ['Walk', id, 0, 0] });
+  replica.onMessage({ k: M.SNAP, frame: 1, at: 0, ents: [walk(1)] });
+  await flush();
+  replica.onMessage({ k: M.ANIMATION, frame: 2, at: .2, id: 'z:1', animation: ['Attack', 2, 1, 0] });
+  replica.onMessage({ k: M.SNAP, frame: 3, at: .25, ents: [walk(3)] });
+  game.tick(.5);
+  assert.deepEqual(actions, ['Walk', 'Attack', 'Walk']);
+});
+
+test('a mower hit during spawn uses the impact position and direction exactly once', async t => {
+  const game = fakeGame();
+  const events = [];
+  const engine = {
+    replicaMowers: () => ({ sync() {}, impact: lane => events.push(['mower', lane]), close() {} }),
+    trackReplicaZombie: id => ({
+      position: (x, lane) => events.push(['position', x, lane]),
+      close: msg => { events.push([msg?.effect, msg?.direction]); game.kill(id); },
+    }),
+  };
+  const replica = new Replica({ ctx: game.ctx, engine, send() {} });
+  t.after(() => replica.stop());
+  replica.begin();
+  const e = packEntity({ id: 'z:1', kind: 'zombie', type: 'mummy', lane: 1, col: 3 });
+  replica.onMessage({ k: M.SPAWNED, e });
+  replica.onMessage({ k: M.REMOVED, id: 'z:1', effect: 'mower', position: [1, 2.8], direction: false });
+  await flush();
+  replica.onSnapshot({ ents: [e] });
+  await flush();
+  assert.deepEqual(events, [['mower', 1], ['position', 2.8, 1], ['mower', false]]);
+  assert.equal(game.find('zombie').length, 0);
+  assert.equal(game.spawned.length, 1);
+  assert.equal(replica.pendingRemovals.size, 0);
+});
+
+test('a corrected zombie type received during spawn replaces the provisional copy without another snapshot', async t => {
+  const game = fakeGame();
+  const replica = new Replica({ ctx: game.ctx, send() {} });
+  t.after(() => replica.stop());
+  replica.begin();
+  const entity = (type, hp) => packEntity({ id: 'z:1', kind: 'zombie', type, lane: 1, col: 8, hp });
+  replica.onSnapshot({ ents: [entity('mummy', 100)] });
+  replica.onMessage({ k: M.SPAWNED, e: entity('mummy_armor1', 55) });
+  await flush();
+  assert.deepEqual(game.find('zombie').map(z => [z.codename, z.hp]), [['mummy_armor1', 55]]);
+  assert.equal(replica.byLocal.size, 1);
 });
 
 test('an observed projectile hit applies damage flash on the replica playback clock', async t => {
@@ -284,6 +368,42 @@ test('zombie replica blends exact positions, ignores its own mower, and never re
   assert.equal(replica.byRemote.size, 0);
   assert.deepEqual(events, [['detach', 'frameEvent'], ['restore', 'frameEvent']]);
   replica.stop();
+});
+
+test('fresh animation samples correct drift without restarting or rewinding every render tick', async t => {
+  const plays = [];
+  const state = { name: 'Walk', currentTime: 0, totalTime: 2 };
+  const controller = { animationNames: ['Walk'], lastAnimationState: state };
+  const zombie = {
+    uuid: 'local', node: { isValid: true }, lIndex: 1, isAlive: () => true, playDie() {},
+    body: {
+      db: { armature: () => ({ animation: controller }) },
+      playAnimation: (name, times, fade, progress) => { plays.push([name, times, progress]); state.currentTime = progress * 2; },
+    },
+  };
+  const square = { SquareWidth: 80, getSquareWorldPosition: () => ({ x: 0 }), getLane: () => ({ zombiePool: () => [zombie] }) };
+  const cc = { director: {}, js: { getClassByName: name => name === 'Square' ? square : null } };
+  const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
+  await engine.init();
+  const motion = engine.trackReplicaZombie('local', 1);
+  t.after(() => motion.close());
+  const render = animation => motion.position(5, 1, 'walk', { animation });
+  render(['Walk', 1, 0, .1, 1]);
+  const resumed = ['Walk', 1, 0, .65, .5];
+  render(resumed);
+  assert.equal(state.currentTime, 1.3);
+  assert.equal(zombie.body.db.timeScale, .5);
+  state.currentTime = 1.5;
+  render(resumed);
+  assert.equal(state.currentTime, 1.5);
+  state.currentTime = 1.98;
+  render(['Walk', 1, 0, .01, 1]);
+  assert.equal(state.currentTime, 1.98, 'small loop wrap jitter should not seek');
+  render(['Walk', 2, 1, 0, 1]);
+  state.currentTime = 1.98;
+  render(['Walk', 2, 1, .01, 1]);
+  assert.equal(state.currentTime, .02, 'one-shot actions do not wrap');
+  assert.deepEqual(plays, [['Walk', 0, .1], ['Walk', 1, 0]]);
 });
 
 test('test mode starts locked cards at zero cost without reserving cooldowns and still enforces the zone', async () => {

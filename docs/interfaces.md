@@ -95,7 +95,7 @@ type EntityTuple = [
 
 - `kind` 在现行快照中为 `plant`、`zombie` 或 `tomb`。药水使用 `plant`，防具随僵尸的原生类型创建。`type` 为游戏内部类型 ID，僵尸 `id` 则为当前对局内的单次生命 ID `z:<序号>`。植物和墓碑使用权威端实体 ID，墓碑池补齐项可用 `tomb:<节点 UUID>`。
 - `x` 是实体快照报告的 X 坐标，`hp` 为本体加防具的总当前血量，两者保留 1 位小数，缺失用 `null`。`boardX` 为连续草坪坐标，从同行首格中心算起，以格宽为 1，最多 3 位小数。副本优先使用 `boardX`，旧帧可回退到 `col`。
-- 前七项固定。存在有限的 `boardX` 才会附 `boardX, pose`。有附加动画或状态时依序附加后续项，其中缺位使用 `null`，避免移位。`animation.progress` 为 `0–1` 的起播进度；副本根据 `instanceId` 区分同名动作的连续实例。`ignited` 表示火把点燃，`haveImp` 表示巨人仍持有小鬼，`potions` 为药水等级与隐形标志。
+- 前七项固定。存在有限的 `boardX` 才会附 `boardX, pose`。有附加动画或状态时依序附加后续项，其中缺位使用 `null`，避免移位。`animation.progress` 为采样时的归一化进度（`0–1`），供副本起播和校正同一动作的进度。副本根据 `instanceId` 区分同名动作的连续实例。`ignited` 表示火把点燃，`haveImp` 表示巨人仍持有小鬼，`potions` 为药水等级与隐形标志。
 - `knightHp` 是黑暗时代骑士头盔的剩余耐久。正数表示已装备，零表示没有头盔。旧版本或简化机器人可以省略该字段。僵尸方使用原生护甲预制体应用该状态，再校正身体生命值。
 
 编码与消费见 [打包与解包](../shared/protocol.js) · [原生僵尸帧](../mod/src/game/engine.js) · [镜像校正](../mod/src/game/replica.js)。

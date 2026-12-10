@@ -127,6 +127,58 @@ test('replica: BEGIN and snapshot that arrive while the level loads are replayed
   assert.equal(s.session.result.winner, 'plant');
 });
 
+test('loading keeps the latest board and replays subsequent spawn, action and removal in order', async t => {
+  const s = setup();
+  t.after(() => s.match.dispose());
+  const actions = [];
+  s.match.engine.trackReplicaZombie = () => ({
+    position: (_x, _lane, _pose, visual) => actions.push(visual.animation?.[0]),
+    applyHealth: update => update(), close() {},
+  });
+  s.session.emit('start', { world: 'egypt', side: 'zombie' });
+  await flush();
+  const plant = packEntity({ id: 'p', kind: 'plant', type: 'wallnut', lane: 1, col: 3 });
+  const zombie = packEntity({ id: 'z:1', kind: 'zombie', type: 'mummy', lane: 1, col: 4 });
+  const send = msg => s.session.emit('match', msg);
+  send({ k: M.BEGIN });
+  send({ k: M.SNAP, frame: 1, at: 0, ents: [] });
+  send({ k: M.SPAWNED, frame: 2, at: .1, e: zombie });
+  send({ k: M.SNAP, frame: 3, at: .25, ents: [plant] });
+  send({ k: M.SPAWNED, frame: 4, at: .25, e: zombie });
+  send({ k: M.ANIMATION, frame: 5, at: .3, id: 'z:1', animation: ['Eat', 1, 0, 0] });
+  send({ k: M.REMOVED, frame: 6, at: .35, id: 'p' });
+  s.loadLevel();
+  await flush(); await flush();
+  assert.deepEqual(s.g.spawned, ['wallnut', 'mummy']);
+  s.g.tick(.31);
+  assert.ok(actions.includes('Eat'));
+  assert.equal(s.g.find('plant').length, 1);
+  s.g.tick(.05);
+  assert.equal(s.g.find('plant').length, 0);
+});
+
+test('a board received before BEGIN survives the wait for local card selection', async t => {
+  const s = setup();
+  t.after(() => s.match.dispose());
+  // Delay the harness's automatic selection just like the native chooser.
+  const select = s.match.sendLoadout.bind(s.match);
+  s.match.sendLoadout = () => {};
+  s.session.emit('start', { world: 'egypt', side: 'zombie' });
+  await flush();
+  s.loadLevel();
+  await flush();
+  const plant = packEntity({ id: 'p', kind: 'plant', type: 'wallnut', lane: 0, col: 3 });
+  s.session.emit('match', { k: M.SNAP, ready: false, ents: [plant], econ: { brains: 100 } });
+  s.session.emit('match', { k: M.BEGIN, econ: { brains: 150 } });
+  assert.equal(s.match.state.phase, 'choosing');
+  assert.equal(s.g.spawned.length, 0);
+  select(tables.world('egypt'), ['mummy']);
+  await flush();
+  assert.equal(s.match.state.phase, 'running');
+  assert.deepEqual(s.g.spawned, ['wallnut']);
+  assert.equal(s.match.state.econ.brains, 150);
+});
+
 test('plant authority keeps the zombie loadout received during native level loading', async () => {
   const s = setup();
   s.session.emit('start', { world: 'egypt', side: 'plant' });

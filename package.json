@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "helper": "node helper/src/index.js",
     "bot": "node tools/bot-peer.js"
   },

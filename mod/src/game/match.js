@@ -12,6 +12,8 @@ import { RECONNECT_WINDOW_MS } from '../net/session.js';
 import { itemChoice } from '../match/economy.js';
 import { playItemVisual } from './items.js';
 
+const authorityReady = msg => msg.k === M.BEGIN || (msg.k === M.SNAP && msg.ready);
+
 export class MatchController extends Emitter {
   constructor({ ctx, engine, session, tables, log }) {
     super();
@@ -122,10 +124,6 @@ export class MatchController extends Emitter {
         this.set({ phase: 'choosing', nativeCards: false });
         this.sendLoadout(world, world.zombies.filter(z => z.enabled).slice(0, MAX_ZOMBIE_SLOTS).map(z => z.id));
       }
-      // the authority may already be running: replay what arrived while our level was loading
-      const early = this.early || [];
-      this.early = [];
-      for (const msg of early) this.onMessage(msg);
     }
   }
 
@@ -194,6 +192,7 @@ export class MatchController extends Emitter {
     const loadout = { zombies: zombieIds, items: world.resource ? world.items.map(i => i.id) : [] };
     this.set({ loadout, loadoutSent: true });
     this.session.sendMatch({ k: M.LOADOUT, ...loadout });
+    this.beginReplicaIfReady();
   }
 
   // Zombie-side card selection (null = none). Picking the selected card again clears it.
@@ -213,8 +212,22 @@ export class MatchController extends Emitter {
       if (msg.k === M.LOADOUT || (msg.k === M.CMD && msg.op === 'surrender')) this.early.push(msg);
       return;
     }
-    if (msg.k === M.SNAP) this.early = this.early.filter(m => m.k !== M.SNAP);
-    if (msg.k === M.BEGIN || msg.k === M.SNAP) this.early.push(msg);
+    // Each snapshot supersedes the older board. Keep the changes since it in wire order.
+    if (msg.k === M.SNAP) this.early = this.early.filter(m => m.k === M.BEGIN);
+    if (msg.k === M.BEGIN) this.early = this.early.filter(m => m.k !== M.BEGIN);
+    if ([M.BEGIN, M.SNAP, M.SPAWNED, M.ANIMATION, M.MOVED, M.IMPACT, M.REMOVED, M.ITEM].includes(msg.k)) {
+      this.early.push(msg);
+    }
+  }
+
+  beginReplicaIfReady() {
+    if (!this.replica || this.state?.phase !== 'choosing' || !this.state.loadoutSent) return;
+    const ready = this.early.find(authorityReady);
+    if (!ready) return;
+    // The last board can precede BEGIN. Start playback before handing any of it to the replica.
+    this.replica.begin();
+    this.set({ phase: 'running', econ: ready.econ });
+    for (const msg of this.early.splice(0)) this.onMessage(msg);
   }
 
   // A rejoined guest gets START again. If its level is still loaded, keep going.
@@ -234,17 +247,14 @@ export class MatchController extends Emitter {
       else if (msg.k === M.LOADOUT) this.authority.onLoadout(msg);
       return;
     }
-    if (!this.replica) { this.bufferEarly(msg); return; }
-    // BEGIN, or a snapshot from a ready authority (covers a lost BEGIN), once our own loadout is sent
-    const authorityReady = msg.k === M.BEGIN || (msg.k === M.SNAP && msg.ready);
-    if (authorityReady && msg.botLawn === true && !this.state.botLawn) this.set({ botLawn: true });
-    if (authorityReady && this.state?.loadoutSent && this.state?.phase === 'choosing') {
-      if (!this.replica.running) this.replica.begin();
-      if (this.state?.phase !== 'running') this.set({ phase: 'running', econ: msg.econ });
+    if (!this.replica?.running) {
+      this.bufferEarly(msg);
+      if (authorityReady(msg)) this.beginReplicaIfReady();
+      return;
     }
-    if (msg.k === M.BEGIN) { if (msg.econ) this.replica.econ = msg.econ; return; }
+    if (authorityReady(msg) && msg.botLawn === true && !this.state.botLawn) this.set({ botLawn: true });
     this.replica.onMessage(msg);
-    if (msg.k === M.SNAP || msg.k === M.ACK) {
+    if (msg.k === M.SNAP || msg.k === M.ACK || msg.k === M.BEGIN) {
       this.set({ econ: this.replica.econ, fogColumns: this.replica.fogColumns });
       // the zombie side's sun counter / card affordability show brains
       if (this.native && this.replica.econ) {

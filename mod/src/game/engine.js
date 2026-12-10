@@ -9,6 +9,18 @@ import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 const LANES = 5;
 const COLS = 9;
 const PVP_FOG = 'PvPSceneFog';
+const ANIMATION_DRIFT_SECONDS = .08;
+
+// Seek once per incoming sample. Reusing its progress on every render tick would freeze the pose.
+function alignAnimation(state, progress, looping) {
+  if (!(state?.totalTime > 0) || !Number.isFinite(state.currentTime) || !Number.isFinite(progress)) return;
+  const duration = state.totalTime;
+  const target = Math.max(0, Math.min(1, progress)) * duration;
+  const difference = Math.abs(target - state.currentTime);
+  // A looping walk just before and just after its boundary is nearly in phase.
+  const drift = looping ? Math.min(difference, Math.abs(duration - difference)) : difference;
+  if (drift > ANIMATION_DRIFT_SECONDS) state.currentTime = target;
+}
 
 export function createEngine(ctx, log = () => {}) {
   let cc = null;
@@ -545,7 +557,7 @@ export function createEngine(ctx, log = () => {}) {
     const originals = Object.keys(guards).map(key => [key, owns.call(z, key), z[key]]);
     Object.assign(z, guards);
     let pose = null;
-    let animationId = null;
+    let lastAnimation = null;
     return {
       syncKnightHelmet: knightHelmet?.sync,
       position(boardX, row, motionPose, visual) {
@@ -568,14 +580,21 @@ export function createEngine(ctx, log = () => {}) {
           const [name, id, times, progress, speed] = animation;
           const controller = display?.armature?.()?.animation;
           if (controller && (!controller.animationNames || controller.animationNames.includes(name))) {
-            if (animationId !== id) z.body.playAnimation(name, times || 0, 0, Math.min(.999, Math.max(0, progress || 0)));
-            animationId = id;
+            if (animation !== lastAnimation) {
+              const state = controller.lastAnimationState;
+              if (lastAnimation?.[1] !== id || lastAnimation?.[0] !== name || (state?.name && state.name !== name)) {
+                z.body.playAnimation(name, times || 0, 0, Math.min(.999, Math.max(0, progress || 0)));
+              } else {
+                alignAnimation(state, progress, !times);
+              }
+              lastAnimation = animation;
+            }
             if (Number.isFinite(speed)) display.timeScale = speed;
             return;
           }
         }
-        if (animationId === null && pose === motionPose) return;
-        animationId = null;
+        if (!lastAnimation && pose === motionPose) return;
+        lastAnimation = null;
         pose = motionPose;
         if (display) display.timeScale = 1;
         if (pose === 'walk') z.playWalk(.1);
