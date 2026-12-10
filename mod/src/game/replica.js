@@ -127,30 +127,34 @@ export class Replica {
       // an armoured zombie may come back as [zombie, armour]: map the zombie, never the armour
       const handle = r.entities.find(h => h.kind === e.kind) || r.entities[0];
       const removed = this.pendingRemovals.get(e.id);
-      if (removed && this.running) {
-        this.eliminate(handle, removed);
-        return;
-      }
-      if (!this.running || this.retired.has(e.id)) {
-        try {
-          const motion = e.kind === 'zombie' && this.engine?.trackReplicaZombie?.(handle.id, e.lane);
-          if (motion) motion.close();
-          else handle.eliminate();
-        } catch {}
+      const latest = this.pending.get(e.id);
+      if (!this.running || removed || this.retired.has(e.id) || latest.type !== e.type) {
+        const removal = this.running ? removed : undefined;
+        const motion = e.kind === 'zombie' && this.engine?.trackReplicaZombie?.(handle.id, e.lane);
+        if (motion) {
+          try {
+            // positionAtImpact already saved the hit coordinates while the model was loading.
+            if (removal?.effect === 'mower' && Number.isFinite(latest.boardX)) {
+              motion.position(latest.boardX, latest.lane, latest.pose, latest);
+            }
+          } finally { motion.close(removal); }
+        } else this.eliminate(handle, removal);
         return;
       }
       const local = { handle, type: e.type, lastSeen: this.now(), motion: null };
       this.byRemote.set(e.id, local);
       this.byLocal.set(handle.id, e.id);
       this.orphans.delete(handle.id);
-      const latest = this.pending.get(e.id);
-      const frame = latest.type === e.type ? latest : e;
-      this.correct(local, frame, frame.flash === true);
+      this.correct(local, latest, latest.flash === true);
     } catch (err) {
       this.log('mirror error: ' + err.message);
     } finally {
+      // A command can reveal the true armoured type after a provisional snapshot started spawning.
+      const latest = this.pending.get(e.id);
+      const replace = this.running && latest.type !== e.type && !this.pendingRemovals.has(e.id);
       this.pending.delete(e.id);
       this.pendingRemovals.delete(e.id);
+      if (replace) this.ensure(latest);
     }
   }
 
@@ -256,11 +260,22 @@ export class Replica {
       this.playTime = Math.min(this.latestTime, this.playTime + dt - waited);
       while (this.timeline.length && this.timeline[0].at <= this.playTime + 1e-9) this.applyFrame(this.timeline.shift());
     }
-    const moves = new Set();
+    // A hit can be the last known position before a zombie disappears from the next snapshot.
+    // Use the first intervening sample per zombie. A discrete move blocks interpolation across it.
+    const targets = new Map();
     let next;
     for (const packet of this.timeline) {
       if (packet.k === M.SNAP) { next = packet; break; }
-      if (packet.k === M.MOVED) for (const id of packet.entities.keys()) moves.add(id);
+      if (packet.k === M.MOVED) {
+        for (const id of packet.entities.keys()) if (!targets.has(id)) targets.set(id, null);
+      } else if (packet.k === M.IMPACT && packet.entity) {
+        const e = packet.entity;
+        if (!targets.has(e.id)) targets.set(e.id, e);
+      } else if (packet.k === M.REMOVED && Array.isArray(packet.position)) {
+        const id = packet.effect === 'mower' ? packet.id : packet.source;
+        const [lane, boardX] = packet.position;
+        if (id && !targets.has(id)) targets.set(id, { lane, boardX, at: packet.at });
+      }
     }
     if (this.playTime == null) {
       this.sunDrops?.tick(dt);
@@ -273,9 +288,9 @@ export class Replica {
       if (!entry.motion) continue;
       const { sample } = entry;
       if (this.playTime != null && Number.isFinite(sample?.at)) {
-        const target = moves.has(id) ? null : next?.entities.get(id);
+        const target = targets.has(id) ? targets.get(id) : next?.entities.get(id);
         const to = target?.boardX ?? target?.col;
-        const span = (next?.at ?? sample.at) - sample.at;
+        const span = (target?.at ?? sample.at) - sample.at;
         const ratio = Math.min(1, Math.max(0, (this.playTime - sample.at) / (span || 1)));
         entry.x = target?.lane === entry.lane && span > 0 && Number.isFinite(to) ? sample.x + (to - sample.x) * ratio : sample.x;
       } else {
@@ -337,11 +352,17 @@ export class Replica {
   onMessage(msg) {
     if (msg.k === M.ACK) { this.onAck(msg); return; }
     if (!this.running) return;
+    if (msg.k === M.BEGIN) { if (msg.econ) this.econ = msg.econ; return; }
     const timed = Number.isSafeInteger(msg.frame) && Number.isFinite(msg.at);
     if (timed && msg.frame <= this.latestFrame) return;
     if (msg.k === M.SNAP) {
       if (msg.econ) this.econ = msg.econ;
       if (Array.isArray(msg.sceneItems?.fog)) this.fogColumns = fogColumnCount(msg.sceneItems.fog);
+    }
+    if (msg.k === M.IMPACT) {
+      const e = unpackEntity(msg.e);
+      if (!e) return;
+      msg = { ...msg, entity: { ...e, at: msg.at, flash: true } };
     }
     if (!timed) {
       this.applyFrame(msg);
@@ -387,7 +408,11 @@ export class Replica {
       }
       case M.ANIMATION: {
         const entry = this.byRemote.get(msg.id);
-        if (entry?.visual) entry.visual = { ...entry.visual, animation: msg.animation };
+        if (entry?.visual) {
+          entry.visual = { ...entry.visual, animation: msg.animation };
+          // A later snapshot or death can also fall within this tick.
+          entry.motion.position(entry.x, entry.lane, entry.pose, entry.visual);
+        }
         const pending = this.pending.get(msg.id);
         if (pending) this.pending.set(msg.id, { ...pending, animation: msg.animation });
         break;
@@ -395,11 +420,7 @@ export class Replica {
       case M.MOVED:
         for (const e of (msg.entities ?? decodeEntities(msg)).values()) this.applyEntity(e);
         break;
-      case M.IMPACT: {
-        const e = unpackEntity(msg.e);
-        if (e) this.applyEntity({ ...e, at: msg.at, flash: true });
-        break;
-      }
+      case M.IMPACT: this.applyEntity(msg.entity); break;
       case M.REMOVED: {
         const id = String(msg.id);
         if (msg.effect === 'mower') {
@@ -409,7 +430,7 @@ export class Replica {
           this.positionAtImpact(msg.source, msg.position, msg.at);
         }
         if (id.startsWith('z:') || this.pending.get(id)?.kind === 'zombie') this.retired.add(id);
-        else if (this.pending.has(id)) this.pendingRemovals.set(id, msg);
+        if (this.pending.has(id)) this.pendingRemovals.set(id, msg);
         this.remove(id, msg);
         break;
       }
