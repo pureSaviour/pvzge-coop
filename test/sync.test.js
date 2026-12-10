@@ -14,6 +14,7 @@ import { fakeGame, fakeEngine, flush } from './fakeGame.js';
 
 const texts = Object.fromEntries(Object.entries(DATA_FILES).map(([k, p]) => [k, fs.readFileSync(new URL('../mod/' + p, import.meta.url), 'utf8')]));
 const tables = buildTables(texts);
+const enableMowers = world => ({ ...world, rules: { ...world.rules, lawnmower: 1 } });
 
 function setup(worldId = 'egypt', loadout = { zombies: ['mummy', 'mummy_armor1'] }, opts = {}) {
   const A = fakeGame(opts.authority), R = fakeGame(opts.replica);
@@ -406,6 +407,75 @@ test('fresh animation samples correct drift without restarting or rewinding ever
   assert.deepEqual(plays, [['Walk', 0, .1], ['Walk', 1, 0]]);
 });
 
+test('native zombie animation and elevation follow the buffered clock, with correlated diagnostics', async t => {
+  const plant = fakeGame(), replicaGame = fakeGame();
+  const remoteHandle = plant.add('zombie', 'mummy', 1, 8);
+  const original = { uuid: remoteHandle.id, worldPositionX: 640, height: 0, depth: 0, scale: -1 };
+  const state = { name: 'Leap', currentTime: .2, totalTime: 2, playTimes: 1, timeScale: .5 };
+  original.body = { db: { timeScale: 1.5, armature: () => ({ animation: { lastAnimationState: state } }) } };
+  const local = { uuid: 'e1', node: { isValid: true }, height: 0, depth: 0, scale: 1, lIndex: 1,
+    isAlive: () => true, playDie() {} };
+  const localState = { name: 'Leap', currentTime: 0, totalTime: 2, timeScale: 2 };
+  const controller = { animationNames: ['Leap'], lastAnimationState: localState };
+  const display = { timeScale: 1, armature: () => ({ animation: controller }) };
+  local.body = { db: display, playAnimation: (_name, _times, _fade, progress) => { localState.currentTime = progress * 2; } };
+  const nativeEngine = async zombie => {
+    const square = { SquareWidth: 80, SquareHeight: 64, getSquareWorldPosition: () => ({ x: 0 }),
+      getLane: () => ({ zombiePool: () => [zombie] }) };
+    const cc = { director: {}, js: { getClassByName: name => name === 'Square' ? square : null } };
+    const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
+    await engine.init();
+    return engine;
+  };
+  const sent = [], received = [];
+  const replica = new Replica({ ctx: replicaGame.ctx, engine: await nativeEngine(local), send() {},
+    trace: (event, details) => received.push({ event, ...details }) });
+  const authority = new Authority({ ctx: plant.ctx, engine: await nativeEngine(original), world: tables.world('egypt'),
+    loadout: { zombies: ['mummy'] }, send: msg => replica.onMessage(JSON.parse(JSON.stringify(msg))),
+    trace: (event, details) => sent.push({ event, ...details }) });
+  t.after(() => { authority.stop(); replica.stop(); });
+  replica.begin();
+  authority.begin();
+  await flush();
+  assert.equal(local.scale, -1);
+  assert.equal(display.timeScale, 0, 'startup buffering freezes the first pose');
+  plant.tick(.25);
+  original.height = 64;
+  original.worldPositionX = 600;
+  state.currentTime = .4;
+  authority.sendSnapshot();
+  replicaGame.tick(.25);
+  assert.equal(local.height, 0);
+  replicaGame.tick(.125);
+  assert.equal(local.height, 32);
+  assert.equal(local.worldPositionX, 620);
+  assert.equal(display.timeScale, .75, 'wire speed includes both native speed multipliers');
+  assert.equal(localState.timeScale, 1);
+  replicaGame.tick(.125);
+  assert.equal(local.height, 64);
+  replicaGame.tick(.35);
+  assert.equal(display.timeScale, 0, 'a starved playback clock also freezes the bones');
+  assert.equal(replica.diagnostics().stalls, 1);
+  assert.ok(received.some(x => x.event === 'playback-stalled' && x.latestFrame === 2));
+  const outgoing = sent.find(x => x.event === 'snapshot');
+  const incoming = received.find(x => x.event === 'animation-play');
+  assert.deepEqual([incoming.frame, incoming.id, incoming.animation], [outgoing.frame, outgoing.sample[0].id, outgoing.sample[0].animation]);
+
+  replica.resume();
+  replicaGame.tick(.1);
+  assert.equal(display.timeScale, 0, 'reconnect waits for a replacement baseline');
+  original.height = 0;
+  original.depth = 16;
+  original.scale = 1;
+  state.currentTime = 1.4;
+  plant.tick(.25);
+  authority.sendSnapshot(true);
+  replicaGame.tick(.25);
+  assert.deepEqual([local.height, local.depth, local.scale], [0, 16, 1]);
+  assert.equal(localState.currentTime, 1.4);
+  assert.ok(received.some(x => x.event === 'animation-seek' && x.frame === 3 && x.id === incoming.id));
+});
+
 test('test mode starts locked cards at zero cost without reserving cooldowns and still enforces the zone', async () => {
   const game = fakeGame();
   const sent = [];
@@ -718,8 +788,25 @@ test('bot authority smashes and burns plants and the replica receives the corres
   authority.stop();
 });
 
-test('a bot mower only removes zombies when they reach its moving collision edge', async () => {
+test('a zombie can reach the house without a mower on the default bot lawn', async t => {
   const world = tables.world('egypt');
+  const lawn = createBotLawn(world);
+  const sent = [];
+  const authority = new Authority({ ctx: lawn.ctx, engine: lawn.engine, world,
+    loadout: { zombies: ['mummy'] }, send: msg => sent.push(msg) });
+  t.after(() => authority.stop());
+  authority.begin();
+  lawn.ctx.player.setSun(0);
+  await lawn.ctx.spawns.spawn({ kind: 'zombie', type: 'mummy', at: { laneIndex: 2, columnIndex: 0 } });
+  for (let i = 0; i < 100 && !authority.ended; i++) lawn.step(.1);
+  assert.deepEqual(lawn.engine.mowerLanes(), [false, false, false, false, false]);
+  assert.ok(!sent.some(msg => msg.effect === 'mower' || msg.mowers || msg.mowerFrames));
+  const end = sent.find(msg => msg.k === M.END);
+  assert.deepEqual([end?.winner, end?.reason], ['zombie', 'house']);
+});
+
+test('a bot mower only removes zombies when they reach its moving collision edge', async () => {
+  const world = enableMowers(tables.world('egypt'));
   const lawn = createBotLawn(world);
   const display = fakeGame();
   const impacts = [], removed = [], sent = [];
@@ -802,7 +889,7 @@ test('native mower contact sends its moving frame on the same death event', asyn
   await engine.init();
   const mower = row.mower = new LawnMower();
   const messages = [];
-  const a = new Authority({ ctx: game.ctx, engine, world: tables.world('egypt'), send: m => messages.push(m) });
+  const a = new Authority({ ctx: game.ctx, engine, world: enableMowers(tables.world('egypt')), send: m => messages.push(m) });
   a.begin();
   mower.detectEnemy(near);
   mower.detectEnemy(far);
@@ -863,7 +950,7 @@ test('one energy buys three native potions of any kind, occupied cells do not sp
   assert.equal(s.authority.econ.stats.plantsKilled, 0);
 });
 
-test('dinosaur summon: energy spent, replica gets a visual copy; mower launch gives energy', async () => {
+test('dinosaur summon: energy spent, replica gets a visual copy; no mower reward in shipped rules', async () => {
   const A = fakeGame(), R = fakeGame();
   let mowers = 5;
   const summoned = [];
@@ -888,7 +975,8 @@ test('dinosaur summon: energy spent, replica gets a visual copy; mower launch gi
   assert.deepEqual(visuals.map(v => [v.handler, v.type, v.lane]), [['dino', 'raptor', 3]]);   // the replica's copy goes to playVisual
   mowers = 4;
   A.tick(0.1);
-  assert.equal(authority.econ.energy, 3);    // mower_bonus 1
+  assert.equal(authority.econ.energy, 2);
+  assert.ok(toReplica.filter(msg => msg.k === M.SNAP).every(msg => !('mowers' in msg)));
 });
 
 test('repeat fog purchases add rightmost columns without charging above the limit', async t => {

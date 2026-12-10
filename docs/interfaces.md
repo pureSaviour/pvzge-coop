@@ -82,14 +82,15 @@
 ### `EntityTuple`
 
 ```ts
-type AnimationFrame = [name: string, instanceId: number, playTimes: number, progress: number, speed?: number | null];
+type AnimationFrame = [name: string, instanceId: number, playTimes: number | null, progress: number, speed?: number | null];
 type PotionsFrame = [speedLevel: number, toughnessLevel: number, invisible: boolean];
 type EntityTuple = [
   id: string, kind: string, type: string, lane: number | null, col: number | null,
   x: number | null, hp: number | null,
   boardX?: number, pose?: 'walk' | 'eat' | 'idle' | null,
   animation?: AnimationFrame | null, ignited?: boolean | null,
-  haveImp?: boolean | null, potions?: PotionsFrame | null, knightHp?: number,
+  haveImp?: boolean | null, potions?: PotionsFrame | null, knightHp?: number | null,
+  elevation?: number | null, facing?: -1 | 1 | null,
 ];
 ```
 
@@ -97,6 +98,7 @@ type EntityTuple = [
 - `x` 是实体快照报告的 X 坐标，`hp` 为本体加防具的总当前血量，两者保留 1 位小数，缺失用 `null`。`boardX` 为连续草坪坐标，从同行首格中心算起，以格宽为 1，最多 3 位小数。副本优先使用 `boardX`，旧帧可回退到 `col`。
 - 前七项固定。存在有限的 `boardX` 才会附 `boardX, pose`。有附加动画或状态时依序附加后续项，其中缺位使用 `null`，避免移位。`animation.progress` 为采样时的归一化进度（`0–1`），供副本起播和校正同一动作的进度。副本根据 `instanceId` 区分同名动作的连续实例。`ignited` 表示火把点燃，`haveImp` 表示巨人仍持有小鬼，`potions` 为药水等级与隐形标志。
 - `knightHp` 是黑暗时代骑士头盔的剩余耐久。正数表示已装备，零表示没有头盔。旧版本或简化机器人可以省略该字段。僵尸方使用原生护甲预制体应用该状态，再校正身体生命值。
+- `elevation` 以一行高度为单位，正值表示离地，负值表示低于地面。`facing` 是原生水平缩放的符号。缺少这两项时保留既有的原生表现。`animation.speed` 包含骨骼显示和动作实例各自的速度倍率。
 
 编码与消费见 [打包与解包](../shared/protocol.js) · [原生僵尸帧](../mod/src/game/engine.js) · [镜像校正](../mod/src/game/replica.js)。
 
@@ -166,7 +168,7 @@ type EntityTuple = [
 
 | 文件 | 关键列 |
 | --- | --- |
-| [`rules.csv`](../mod/data/rules.csv) | `world, stage, mowers, enabled, night` 及起始资源、计时和放置配置。`plant_max_col` 当前用于机器人种植。 |
+| [`rules.csv`](../mod/data/rules.csv) | `world, stage, mowers, enabled, night` 及起始资源、计时和放置配置。`brain_rates` 用 `\|` 分隔六档每秒收入。`plant_max_col` 当前用于机器人种植。 |
 | [`zombies.csv`](../mod/data/zombies.csv) | `world, zombie_id, brain_cost, cooldown_s, unlock_s, order, enabled`。 |
 | [`scene_resources.csv`](../mod/data/scene_resources.csv) | `world, resource_id, start, max, passive_per_30s, kill_plant_ratio, mower_bonus, icon, texture`，另有显示名。当前三个场景道具世界采用 `0–5` 格能量。 |
 | [`scene_items.csv`](../mod/data/scene_items.csv) | `world, item_id, target, min_col, handler, entity_type, param, cost, cooldown_s, unlock_s, order, texture, placements, option_cooldowns`，另有显示名和 `icon`。配置了资源的世界才可使用这些道具卡。 |

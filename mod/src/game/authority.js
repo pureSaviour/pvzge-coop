@@ -10,7 +10,7 @@ export const NATIVE_MAX_COL = 8;
 export const SYNC_KINDS = ['plant', 'zombie', 'tomb'];   // tombs: Egypt's raise-dead graves
 
 export class Authority {
-  constructor({ ctx, engine, send, world, loadout, testMode = false, botLawn = false, log = () => {}, onEnd = () => {}, onVisual = () => {} }) {
+  constructor({ ctx, engine, send, world, loadout, testMode = false, botLawn = false, log = () => {}, trace = () => {}, onEnd = () => {}, onVisual = () => {} }) {
     this.onVisual = onVisual;
     this.ctx = ctx;
     this.engine = engine;
@@ -18,6 +18,8 @@ export class Authority {
     this.world = world;
     this.botLawn = botLawn;
     this.log = log;
+    this.trace = trace;
+    this.traceSnapshotAt = -Infinity;
     this.onEnd = onEnd;
     this.econ = new MatchEconomy(world, loadout || {}, { testMode });
     // The zombie side picks its cards in the native chooser of its own level and reports them (M.LOADOUT);
@@ -60,7 +62,7 @@ export class Authority {
       this.publish({ k: M.REMOVED, id, effect, source: this.zombies.get(source)?.id, position });
     }, id => !this.known.has(id));
     if (stopPlantDefeats) this.offs.push(stopPlantDefeats);
-    this.mowerWatch = this.engine.watchMowers?.((id, position, mower, direction) => {
+    if (this.world.rules.lawnmower) this.mowerWatch = this.engine.watchMowers?.((id, position, mower, direction) => {
       if (!this.running || !this.zombies.has(id)) return;
       this.deadZombies.add(id);
       this.retireZombie(id, { effect: 'mower', position, mower, direction });
@@ -89,7 +91,7 @@ export class Authority {
   tick(tick) {
     if (!this.running || !this.ready || tick.paused) return;
     this.econ.tick(tick.deltaSeconds);
-    this.checkMowers();
+    if (this.world.rules.lawnmower) this.checkMowers();
     if (this.econ.timeLeft <= 0) this.end(SIDES.PLANT, 'timer');
   }
 
@@ -102,7 +104,18 @@ export class Authority {
 
   publish(msg) {
     const packet = { ...msg, frame: ++this.sequence, at: this.econ.t };
-    this.send(packet);
+    const sent = this.send(packet) !== false;
+    if (msg.k === M.ANIMATION || msg.k === M.REMOVED || msg.k === M.SPAWNED) {
+      const e = msg.e;
+      this.trace(msg.k, { frame: packet.frame, at: packet.at, sent, id: msg.id ?? e?.[0],
+        kind: e?.[1], type: e?.[2], effect: msg.effect, animation: msg.animation ?? e?.[9] });
+    } else if (msg.k === M.SNAP && (msg.baseline || packet.at - this.traceSnapshotAt >= 2)) {
+      this.traceSnapshotAt = packet.at;
+      const zombies = msg.ents.filter(e => e[1] === 'zombie');
+      this.trace('snapshot', { frame: packet.frame, at: packet.at, sent, baseline: msg.baseline, ready: msg.ready,
+        entities: msg.ents.length, zombies: zombies.length, withoutAnimation: zombies.filter(e => !e[9]).length,
+        sample: zombies.slice(0, 4).map(e => ({ id: e[0], type: e[2], animation: e[9], elevation: e[14], facing: e[15] })) });
+    }
     return packet;
   }
 
@@ -366,7 +379,8 @@ export class Authority {
       sunDrops = this.sunDrops?.snapshot();
     } catch (e) { this.log('sun snapshot: ' + e.message); }
     this.publish({ k: M.SNAP, baseline, ready: this.ready, botLawn: this.botLawn, econ: this.econ.state(), ents, sceneItems: this.items.snapshot(),
-      mowers: this.engine.mowerLanes?.(), mowerFrames: this.mowerWatch?.snapshot(), ...(sunDrops ? { sunDrops } : {}) });
+      ...(this.world.rules.lawnmower ? { mowers: this.engine.mowerLanes?.(), mowerFrames: this.mowerWatch?.snapshot() } : {}),
+      ...(sunDrops ? { sunDrops } : {}) });
   }
 
   surrender(side) {

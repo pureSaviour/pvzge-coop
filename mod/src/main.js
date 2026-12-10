@@ -17,6 +17,11 @@ export const VERSION = pack.version;
 export async function setup(ctx) {
   // Keep the last log lines so a player can copy them into a bug report ("复制诊断信息").
   const recent = [];
+  const syncLog = [];
+  const trace = entry => {
+    syncLog.push({ loggedAt: new Date().toISOString(), ...entry });
+    if (syncLog.length > 400) syncLog.shift();
+  };
   const remember = (level, msg) => {
     recent.push(`${new Date().toISOString().slice(11, 19)} ${level} ${msg}`);
     if (recent.length > 200) recent.shift();
@@ -62,7 +67,7 @@ export async function setup(ctx) {
   log('helper link: ' + (fs ? 'file bridge (' + BRIDGE_DIR + ')' : 'websocket'));
   const session = new LobbySession(link, { name, modVersion: VERSION, dataHash: hash,
     defaultWorld: tables.worlds.find(w => w.enabled)?.id, isWorldEnabled: id => !!tables.world(id)?.enabled });
-  const match = new MatchController({ ctx, engine, session, tables, log });
+  const match = new MatchController({ ctx, engine, session, tables, log, trace });
   const overlay = createOverlay();
   const app = new PvpApp({ overlay, session, link, match, tables, log, exitLevel: () => engine.isInGame() && engine.exitLevel() });
   const hud = new Hud({ overlay, match, engine, tables, log });
@@ -80,14 +85,14 @@ export async function setup(ctx) {
         { type: 'readonly', key: 'data', label: '数据表校验码', getValue: () => hash },
         { type: 'action', key: 'diag', label: '复制诊断信息（反馈问题时用）', onClick: async () => {
           const report = JSON.stringify({
-            version: VERSION, at: new Date().toISOString(), platform: (() => { try { return ctx.compat.getPlatformVersion(); } catch { return null; } })(),
+            version: VERSION, dataHash: hash, at: new Date().toISOString(), platform: (() => { try { return ctx.compat.getPlatformVersion(); } catch { return null; } })(),
             scene: engine.sceneName(), helper: { status: link.status, transports: link.transports, peerRole: link.peerRole },
             room: session.room && { phase: session.room.phase, isHost: session.room.isHost, side: session.mySide, world: session.room.world, peer: session.room.peer },
             match: match.state && { phase: match.state.phase, side: match.state.side, error: match.state.error, warning: match.state.warning, result: match.state.result,
               nativeCards: match.state.nativeCards, loadoutSent: match.state.loadoutSent, loadout: match.state.loadout, selected: match.selectedId,
               econ: match.state.econ && { t: match.state.econ.t, brains: match.state.econ.brains, cd: match.state.econ.cd } },
             cardArt: { status: cardArt.status, seen: cardArt.seen || null },
-            engine: engine.diagnostics, log: recent,
+            engine: engine.diagnostics, log: recent, sync: { playback: match.replica?.diagnostics(), log: syncLog },
           }, null, 1);
           let copied = false;
           try { await navigator.clipboard.writeText(report); copied = true; } catch {}

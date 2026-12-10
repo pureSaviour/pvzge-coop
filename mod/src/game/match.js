@@ -15,13 +15,14 @@ import { playItemVisual } from './items.js';
 const authorityReady = msg => msg.k === M.BEGIN || (msg.k === M.SNAP && msg.ready);
 
 export class MatchController extends Emitter {
-  constructor({ ctx, engine, session, tables, log }) {
+  constructor({ ctx, engine, session, tables, log, trace = () => {} }) {
     super();
     this.ctx = ctx;
     this.engine = engine;
     this.session = session;
     this.tables = tables;
     this.log = log;
+    this.trace = trace;
     this.launcher = new LevelLauncher({ ctx, engine, log });
     this.state = null;       // { phase, side, world, hostLevel, direct, error, result, econ }
     this.authority = null;
@@ -91,8 +92,9 @@ export class MatchController extends Emitter {
       return;
     }
     const send = msg => this.session.sendMatch(msg, matchId);
+    const trace = (event, details) => this.trace({ matchId, side, event, ...details });
     if (role === ROLE_AUTHORITY) {
-      this.authority = new Authority({ ctx: this.ctx, engine: this.engine, world, loadout, testMode, send, log: this.log, onEnd: r => this.finish(r), onVisual: v => this.playVisual(v) });
+      this.authority = new Authority({ ctx: this.ctx, engine: this.engine, world, loadout, testMode, send, trace, log: this.log, onEnd: r => this.finish(r), onVisual: v => this.playVisual(v) });
       for (const msg of this.early.splice(0)) this.onMessage(msg);
       if (this.authority.ended) return;
       this.set({ phase: 'choosing' });   // native seed chooser; begin once the level runs
@@ -104,7 +106,7 @@ export class MatchController extends Emitter {
       }, { intervalMs: 200, emitInitial: true });
       this.econTimer = this.ctx.runtime.setInterval(() => { if (this.authority?.running) this.set({ econ: this.authority.econ.state(), zombieReady: this.authority.ready }); }, 250);
     } else {
-      this.replica = new Replica({ ctx: this.ctx, send, engine: this.engine, log: this.log, onVisual: v => this.playVisual(v) });
+      this.replica = new Replica({ ctx: this.ctx, send, trace, engine: this.engine, log: this.log, onVisual: v => this.playVisual(v) });
       // Zombie cards are picked in the level's native seed chooser (nativeCards.js). Without the native
       // classes (browser harness, bot) the default loadout is sent at once.
       const native = new NativeZombieCards({

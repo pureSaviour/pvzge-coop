@@ -74,13 +74,17 @@ export function packEntity(e) {
       if (e.potions || e.knightHp != null) tuple.push(e.potions ?? null);
       if (e.knightHp != null) tuple.push(round1(e.knightHp));
     }
+    if (e.elevation != null || e.facing != null) {
+      while (tuple.length < 14) tuple.push(null);
+      tuple.push(Number.isFinite(e.elevation) ? Math.round(e.elevation * 1000) / 1000 : null, e.facing ?? null);
+    }
   }
   return tuple;
 }
 export function unpackEntity(a) {
   if (!Array.isArray(a) || a.length < 7) return null;
-  const [id, kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp] = a;
-  return { id: String(id), kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp };
+  const [id, kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp, elevation, facing] = a;
+  return { id: String(id), kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp, elevation, facing };
 }
 const round1 = v => (Number.isFinite(v) ? Math.round(v * 10) / 10 : null);
 

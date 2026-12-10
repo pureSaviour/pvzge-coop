@@ -354,6 +354,7 @@ test('generated levels only reference modules and stages that exist in the game'
     for (const role of ['authority', 'replica']) {
       const objects = buildLevelObjects(world, role);
       const def = objects[0].objdata;
+      assert.ok(!def.Modules.some(module => /Mower/i.test(module)), `${world.id} ${role}`);
       const refs = [def.StageModule, def.Loot, ...def.Modules];
       for (const ref of refs) {
         const m = /^RTID\((.+)@(LevelModules|CurrentLevel)\)$/.exec(ref);

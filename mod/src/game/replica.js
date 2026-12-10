@@ -13,12 +13,13 @@ const COMMAND_TIMEOUT_MS = 4000;
 const MISSING_FROM_BASELINE = {};
 
 export class Replica {
-  constructor({ ctx, send, engine = null, log = () => {}, now = () => Date.now(), onVisual = () => {} }) {
+  constructor({ ctx, send, engine = null, log = () => {}, trace = () => {}, now = () => Date.now(), onVisual = () => {} }) {
     this.onVisual = onVisual;
     this.ctx = ctx;
     this.engine = engine;
     this.send = send;
     this.log = log;
+    this.trace = trace;
     this.now = now;
     this.byRemote = new Map();     // authority id -> { handle, lastSeen }
     this.byLocal = new Map();      // local id -> authority id
@@ -34,6 +35,8 @@ export class Replica {
     this.waiting = new Map();      // seq -> command and its pending result
     this.latestFrame = 0;
     this.playedStorms = new Set();
+    this.traceSnapshotAt = -Infinity;
+    this.stats = { snapshots: 0, animations: 0, stale: 0, resets: 0, stalls: 0, seeks: 0 };
     this.resetTimeline();
   }
 
@@ -43,7 +46,7 @@ export class Replica {
     this.mowers = this.engine?.replicaMowers?.();
     this.mowers?.sync();
     this.offMotion = this.ctx.clock?.onTick?.(({ deltaSeconds, paused }) => {
-      if (!paused) this.advanceMotion(deltaSeconds);
+      this.advanceMotion(paused ? 0 : deltaSeconds);
     });
   }
   stop() {
@@ -93,7 +96,11 @@ export class Replica {
   }
 
   resume() {
+    const timed = this.playTime != null || this.waitingForBaseline;
     this.resetTimeline();
+    this.waitingForBaseline = timed;
+    this.playbackScale = timed ? 0 : 1;
+    this.trace('resume', this.diagnostics());
     for (const { msg } of this.waiting.values()) this.send(msg);
   }
 
@@ -145,6 +152,7 @@ export class Replica {
       this.byRemote.set(e.id, local);
       this.byLocal.set(handle.id, e.id);
       this.orphans.delete(handle.id);
+      if (e.kind === 'zombie') this.trace('mapped', { id: e.id, localId: handle.id, type: e.type, frame: latest.frame });
       this.correct(local, latest, latest.flash === true);
     } catch (err) {
       this.log('mirror error: ' + err.message);
@@ -187,9 +195,9 @@ export class Replica {
     }
     entry.lane = lane;
     entry.x = entry.fromX = entry.toX = x;
-    entry.sample = { x, at };
+    entry.sample = { x, at, elevation: entry.elevation };
     entry.blend = 1;
-    entry.motion.position(x, lane, entry.pose, entry.visual);
+    entry.motion.position(x, lane, entry.pose, entry.visual, this.playbackScale, entry.elevation);
   }
 
   eliminate(handle, message) {
@@ -236,12 +244,21 @@ export class Replica {
     const x = Number.isFinite(e.boardX) ? e.boardX : e.col;
     if (!Number.isFinite(x) || !Number.isInteger(e.lane) || e.lane < 0 || e.lane >= 5) return;
     if (!entry.motion) {
-      const motion = this.engine?.trackReplicaZombie?.(entry.handle.id, snap.laneIndex);
-      if (!motion) return;
-      Object.assign(entry, { motion, x, fromX: x, toX: x, blend: 1, lane: e.lane, pose: e.pose || 'idle' });
-      motion.position(x, e.lane, entry.pose, e);
+      const motion = this.engine?.trackReplicaZombie?.(entry.handle.id, snap.laneIndex, (event, visual, detail) => {
+        if (event === 'seek') this.stats.seeks++;
+        this.trace('animation-' + event, { id: e.id, localId: entry.handle.id, type: entry.type,
+          frame: visual?.animationFrame ?? visual?.frame, at: visual?.animationAt ?? visual?.at,
+          playTime: this.playTime, animation: visual?.animation, ...detail });
+      });
+      if (!motion) {
+        if (!entry.motionMissing) this.trace('missing-native-zombie', { id: e.id, localId: entry.handle.id, type: entry.type, frame: e.frame });
+        entry.motionMissing = true;
+        return;
+      }
+      Object.assign(entry, { motion, x, fromX: x, toX: x, blend: 1, lane: e.lane, pose: e.pose || 'idle', elevation: e.elevation });
+      motion.position(x, e.lane, entry.pose, e, this.playbackScale);
     }
-    entry.sample = { x, at: e.at };
+    entry.sample = { x, at: e.at, elevation: e.elevation };
     if (x !== entry.toX) {
       entry.fromX = entry.x;
       entry.toX = x;
@@ -253,11 +270,24 @@ export class Replica {
   }
 
   advanceMotion(dt) {
-    if (!this.running || !(dt > 0)) return;
+    if (!this.running || !Number.isFinite(dt) || dt < 0) return;
+    const before = this.playTime;
+    this.playbackScale = this.waitingForBaseline || dt === 0 ? 0 : 1;
     if (this.playTime != null) {
       const waited = Math.min(this.bufferWait, dt);
       this.bufferWait -= waited;
       this.playTime = Math.min(this.latestTime, this.playTime + dt - waited);
+      const elapsed = this.playTime - before;
+      this.playbackScale = dt > 0 ? Math.max(0, Math.min(1, elapsed / dt)) : 0;
+      this.stallSeconds = elapsed > 0 || waited > 0 ? 0 : this.stallSeconds + dt;
+      if (this.stallSeconds >= .3 && !this.stallReported) {
+        this.stallReported = true;
+        this.stats.stalls++;
+        this.trace('playback-stalled', this.diagnostics());
+      } else if (elapsed > 0 && this.stallReported) {
+        this.stallReported = false;
+        this.trace('playback-resumed', this.diagnostics());
+      }
       while (this.timeline.length && this.timeline[0].at <= this.playTime + 1e-9) this.applyFrame(this.timeline.shift());
     }
     // A hit can be the last known position before a zombie disappears from the next snapshot.
@@ -287,17 +317,22 @@ export class Replica {
     for (const [id, entry] of this.byRemote) {
       if (!entry.motion) continue;
       const { sample } = entry;
+      let elevation = sample?.elevation;
       if (this.playTime != null && Number.isFinite(sample?.at)) {
         const target = targets.has(id) ? targets.get(id) : next?.entities.get(id);
         const to = target?.boardX ?? target?.col;
         const span = (target?.at ?? sample.at) - sample.at;
         const ratio = Math.min(1, Math.max(0, (this.playTime - sample.at) / (span || 1)));
         entry.x = target?.lane === entry.lane && span > 0 && Number.isFinite(to) ? sample.x + (to - sample.x) * ratio : sample.x;
+        if (span > 0 && Number.isFinite(elevation) && Number.isFinite(target?.elevation)) {
+          elevation += (target.elevation - elevation) * ratio;
+        }
       } else {
         entry.blend = Math.min(1, entry.blend + dt / POSITION_BLEND_SECONDS);
         entry.x = entry.fromX + (entry.toX - entry.fromX) * entry.blend;
       }
-      entry.motion.position(entry.x, entry.lane, entry.pose, entry.visual);
+      entry.elevation = elevation;
+      entry.motion.position(entry.x, entry.lane, entry.pose, entry.visual, this.playbackScale, elevation);
     }
   }
 
@@ -354,7 +389,10 @@ export class Replica {
     if (!this.running) return;
     if (msg.k === M.BEGIN) { if (msg.econ) this.econ = msg.econ; return; }
     const timed = Number.isSafeInteger(msg.frame) && Number.isFinite(msg.at);
-    if (timed && msg.frame <= this.latestFrame) return;
+    if (timed && msg.frame <= this.latestFrame) {
+      this.stats.stale++;
+      return;
+    }
     if (msg.k === M.SNAP) {
       if (msg.econ) this.econ = msg.econ;
       if (Array.isArray(msg.sceneItems?.fog)) this.fogColumns = fogColumnCount(msg.sceneItems.fog);
@@ -362,7 +400,7 @@ export class Replica {
     if (msg.k === M.IMPACT) {
       const e = unpackEntity(msg.e);
       if (!e) return;
-      msg = { ...msg, entity: { ...e, at: msg.at, flash: true } };
+      msg = { ...msg, entity: { ...e, at: msg.at, frame: msg.frame, flash: true } };
     }
     if (!timed) {
       this.applyFrame(msg);
@@ -372,12 +410,24 @@ export class Replica {
     this.latestTime = Math.max(this.latestTime, msg.at);
     if (msg.k === M.SNAP || msg.k === M.MOVED) msg = { ...msg, entities: decodeEntities(msg) };
     if (msg.k === M.SNAP) {
+      this.stats.snapshots++;
       if (this.playTime == null || msg.baseline || msg.at - this.playTime > MAX_PLAYBACK_LAG) {
+        this.stats.resets++;
+        this.trace('baseline', { frame: msg.frame, at: msg.at, previousTime: this.playTime,
+          queued: this.timeline.length, reason: msg.baseline ? 'authority' : this.playTime == null ? 'first-snapshot' : 'lag' });
         this.timeline = [];
         this.playTime = msg.at;
         this.bufferWait = POSITION_BLEND_SECONDS;
+        this.waitingForBaseline = false;
+        this.playbackScale = 0;
+        this.stallSeconds = 0;
+        this.stallReported = false;
         this.onSnapshot({ ...msg, baseline: true });
         return;
+      }
+      if (msg.at - this.traceSnapshotAt >= 2) {
+        this.traceSnapshotAt = msg.at;
+        this.trace('snapshot', { frame: msg.frame, at: msg.at, entities: msg.entities.size, ...this.diagnostics() });
       }
     }
     if (this.playTime == null || msg.at <= this.playTime) this.applyFrame(msg);
@@ -389,6 +439,15 @@ export class Replica {
     this.playTime = null;
     this.latestTime = 0;
     this.bufferWait = 0;
+    this.playbackScale = 1;
+    this.waitingForBaseline = false;
+    this.stallSeconds = 0;
+    this.stallReported = false;
+  }
+
+  diagnostics() {
+    return { ...this.stats, latestFrame: this.latestFrame, latestTime: this.latestTime, playTime: this.playTime,
+      playbackScale: this.playbackScale, queued: this.timeline.length, mapped: this.byRemote.size, pending: this.pending.size };
   }
 
   playVisual(msg) {
@@ -403,18 +462,22 @@ export class Replica {
     switch (msg.k) {
       case M.SPAWNED: {
         const e = unpackEntity(msg.e);
-        if (e) this.ensure({ ...e, at: msg.at });
+        if (e) this.ensure({ ...e, at: msg.at, frame: msg.frame });
         break;
       }
       case M.ANIMATION: {
         const entry = this.byRemote.get(msg.id);
-        if (entry?.visual) {
-          entry.visual = { ...entry.visual, animation: msg.animation };
-          // A later snapshot or death can also fall within this tick.
-          entry.motion.position(entry.x, entry.lane, entry.pose, entry.visual);
-        }
         const pending = this.pending.get(msg.id);
-        if (pending) this.pending.set(msg.id, { ...pending, animation: msg.animation });
+        const action = { animation: msg.animation, animationFrame: msg.frame, animationAt: msg.at };
+        this.stats.animations++;
+        this.trace('animation-event', { id: msg.id, frame: msg.frame, at: msg.at, playTime: this.playTime,
+          animation: msg.animation, mapped: Boolean(entry?.motion), pending: Boolean(pending) });
+        if (entry?.visual) {
+          entry.visual = { ...entry.visual, ...action };
+          // A later snapshot or death can also fall within this tick.
+          entry.motion.position(entry.x, entry.lane, entry.pose, entry.visual, this.playbackScale, entry.elevation);
+        }
+        if (pending) this.pending.set(msg.id, { ...pending, ...action });
         break;
       }
       case M.MOVED:
@@ -446,7 +509,7 @@ function decodeEntities(msg) {
   const entities = new Map();
   for (const tuple of msg.ents || []) {
     const e = unpackEntity(tuple);
-    if (e) entities.set(e.id, { ...e, at: msg.at });
+    if (e) entities.set(e.id, { ...e, at: msg.at, frame: msg.frame });
   }
   return entities;
 }

@@ -8,7 +8,7 @@ export const DATA_FILES = {
   itemOptions: 'data/scene_item_options.csv',
 };
 
-const RULE_NUMBERS = ['sun_start', 'brain_start', 'brain_r0', 'brain_accel', 'brain_rmax', 'match_s',
+const RULE_NUMBERS = ['sun_start', 'brain_start', 'match_s',
   'plant_max_col', 'zombie_min_col', 'lawnmower', 'night', 'enabled'];
 
 const num = (v, fallback = 0) => {
