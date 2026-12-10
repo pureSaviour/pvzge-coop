@@ -4,6 +4,9 @@ export const LANES = 5;
 export const MAX_SPAWN_COL = 10;
 export const MAX_LOADOUT = 8;
 
+const BRAIN_RATE_TIMES = [0, 60, 120, 180, 300, 420];
+const DEFAULT_BRAIN_RATES = [3, 4, 5.5, 7, 8.5, 10];
+
 export function itemChoice(card, optionId) {
   if (!card.options?.length) return optionId == null ? card : null;
   const option = card.options.find(o => o.id === optionId);
@@ -44,6 +47,13 @@ export class MatchEconomy {
     this.testMode = testMode;
     this.t = 0;
     this.brains = this.rules.brain_start;
+    const rates = String(this.rules.brain_rates ?? '').split('|');
+    this.brainRates = DEFAULT_BRAIN_RATES.map((fallback, index) => {
+      const configured = rates[index]?.trim();
+      const rate = Number(configured);
+      if (configured && Number.isFinite(rate) && rate >= 0) return rate;
+      return fallback;
+    });
     this.resource = world.resource || null;
     this.energy = this.resource ? this.resource.start : 0;
     this.passiveClock = 0;
@@ -66,21 +76,18 @@ export class MatchEconomy {
 
   // brains per second at match time t (seconds)
   rate(t = this.t) {
-    const { brain_r0: r0, brain_accel: a, brain_rmax: max } = this.rules;
-    return Math.min(max, r0 + a * (t / 60));
+    const next = BRAIN_RATE_TIMES.findIndex(at => at > t);
+    return this.brainRates[next === -1 ? this.brainRates.length - 1 : Math.max(0, next - 1)];
   }
 
-  // exact integral of rate() over [t0, t1], respecting the cap
+  // Integrate both rates if a tick straddles a step.
   brainsBetween(t0, t1) {
-    const { brain_r0: r0, brain_accel: a, brain_rmax: max } = this.rules;
-    if (t1 <= t0) return 0;
-    const k = a / 60;
-    const capAt = k > 0 ? Math.max(0, (max - r0) / k) : Infinity;
     let total = 0;
-    const linearEnd = Math.min(t1, capAt);
-    if (linearEnd > t0) total += r0 * (linearEnd - t0) + (k / 2) * (linearEnd * linearEnd - t0 * t0);
-    const flatStart = Math.max(t0, capAt);
-    if (t1 > flatStart) total += Math.min(max, r0 + k * flatStart) * (t1 - flatStart);
+    for (const [index, rate] of this.brainRates.entries()) {
+      const start = Math.max(t0, BRAIN_RATE_TIMES[index]);
+      const end = Math.min(t1, BRAIN_RATE_TIMES[index + 1] ?? Infinity);
+      if (end > start) total += (end - start) * rate;
+    }
     return total;
   }
 
@@ -91,8 +98,10 @@ export class MatchEconomy {
   tick(dt) {
     if (!(dt > 0)) return;
     dt = Math.min(dt, 1);  // a long frame hitch must not dump a burst of brains
-    this.brains += this.brainsBetween(this.t, this.t + dt);
-    this.t += dt;
+    // Normalise clock precision so repeated fractional ticks reach exact minute boundaries.
+    const next = Math.round((this.t + dt) * 1e9) / 1e9;
+    this.brains += this.brainsBetween(this.t, next);
+    this.t = next;
     if (this.resource && this.resource.passive > 0) {
       this.passiveClock += dt;
       while (this.passiveClock >= 30) { this.passiveClock -= 30; this.addEnergy(this.resource.passive); }

@@ -71,17 +71,18 @@ test('dataHash changes with content and ignores CR', () => {
   assert.notEqual(dataHash({ ...texts, zombies: texts.zombies + 'egypt,x,x,1,1,1,1,1\n' }), a);
 });
 
-test('economy: brain rate accelerates and caps; integral matches', () => {
+test('economy: new rates start at 1, 2, 3, 5 and 7 minutes, including ticks across a boundary', () => {
   const e = new MatchEconomy(buildTables(texts).world('egypt'));
-  assert.equal(e.rate(0), 2.5);
-  assert.equal(e.rate(60), 3);
-  assert.equal(e.rate(60 * 60), 10);
-  // 8 minutes: 2.5*480 + (0.5/60)/2*480^2 = 1200 + 960
-  assert.ok(Math.abs(e.brainsBetween(0, 480) - 2160) < 1e-6);
-  // capped segment: cap reached at 900s
-  assert.ok(Math.abs(e.brainsBetween(900, 1000) - 1000) < 1e-6);
+  const steps = [[60, 3, 4], [120, 4, 5.5], [180, 5.5, 7], [300, 7, 8.5], [420, 8.5, 10]];
+  for (const [at, before, after] of steps) {
+    assert.equal(e.rate(at - .01), before);
+    assert.equal(e.rate(at), after);
+    assert.equal(e.brainsBetween(at - .25, at + .75), .25 * before + .75 * after);
+  }
+  assert.equal(e.brainsBetween(0, 480), 3210);
   for (let i = 0; i < 480 * 10; i++) e.tick(0.1);
-  assert.ok(Math.abs(e.brains - (150 + 2160)) < 0.01);
+  assert.equal(e.t, 480);
+  assert.ok(Math.abs(e.brains - 3360) < 1e-6);
 });
 
 test('economy: validation of zone, unlock, cooldown, cost', () => {

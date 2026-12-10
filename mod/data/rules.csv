@@ -1,20 +1,20 @@
 # 对局规则。world=* 为全局默认值，其他行只需填写要覆盖的列（留空 = 用默认值）。
 # stage: 关卡 StageModule；mowers: 割草机模块
-# brain_r0: 开局每秒脑子；brain_accel: 每分钟每秒增长量；brain_rmax: 每秒上限
+# brain_rates: 开局及 1、2、3、5、7 分钟起每秒获得的脑子，用 | 分隔
 # plant_max_col / zombie_min_col: 列号从 0 开始（0-8 为草坪内，9 以上为场外出生区）
 # night=1 表示没有天降阳光
-world,name_zh,name_en,stage,mowers,sun_start,brain_start,brain_r0,brain_accel,brain_rmax,match_s,plant_max_col,zombie_min_col,lawnmower,night,enabled
-*,,,,,150,150,2.5,0.5,10,480,7,8,1,0,1
-egypt,神秘埃及,Ancient Egypt,EgyptStage,EgyptMowers,,,,,,,,,,,
-pirate,海盗港湾,Pirate Seas,PirateStage,PirateMowers,,,,,,,,,,,
-cowboy,狂野西部,Wild West,WestStage,WestMowers,,,,,,,,,,,
-kongfu,功夫世界,Kongfu World,KongfuStage,KongfuMowers,,,,,,,,,,,
-iceage,冰河世纪,Frostbite Caves,IceageStage,IceageMowers,,,,,,,,,,,
-lostcity,失落之城,Lost City,LostCityStage,LostCityMowers,,,,,,,,,,,
-future,遥远未来,Far Future,FutureStage,FutureMowers,,,,,,,,,,,
-dark,黑暗时代,Dark Ages,DarkStage,DarkMowers,,,,,,,,,,1,1
-beach,巨浪沙滩,Big Wave Beach,BeachStage,BeachMowers,,,,,,,,,,,
-sky,天空之城,Sky City,SkyStage,,,,,,,,,,0,,
-eighties,摇滚年代,Neon Mixtape Tour,EightiesStage,EightiesMowers,,,,,,,,,,,
-dino,侏罗纪沼泽,Jurassic Marsh,DinoStage,DinoMowers,,,,,,,,,,,1
-modern,现代,Modern Day,ModernStage,ModernMowers,,,,,,,,,,,
+world,name_zh,name_en,stage,mowers,sun_start,brain_start,brain_rates,match_s,plant_max_col,zombie_min_col,lawnmower,night,enabled
+*,,,,,150,150,3|4|5.5|7|8.5|10,480,7,8,0,0,1
+egypt,神秘埃及,Ancient Egypt,EgyptStage,EgyptMowers,,,,,,,,,
+pirate,海盗港湾,Pirate Seas,PirateStage,PirateMowers,,,,,,,,,
+cowboy,狂野西部,Wild West,WestStage,WestMowers,,,,,,,,,
+kongfu,功夫世界,Kongfu World,KongfuStage,KongfuMowers,,,,,,,,,
+iceage,冰河世纪,Frostbite Caves,IceageStage,IceageMowers,,,,,,,,,
+lostcity,失落之城,Lost City,LostCityStage,LostCityMowers,,,,,,,,,
+future,遥远未来,Far Future,FutureStage,FutureMowers,,,,,,,,,
+dark,黑暗时代,Dark Ages,DarkStage,DarkMowers,,,,,,,,1,1
+beach,巨浪沙滩,Big Wave Beach,BeachStage,BeachMowers,,,,,,,,,
+sky,天空之城,Sky City,SkyStage,,,,,,,,0,,
+eighties,摇滚年代,Neon Mixtape Tour,EightiesStage,EightiesMowers,,,,,,,,,
+dino,侏罗纪沼泽,Jurassic Marsh,DinoStage,DinoMowers,,,,,,,,,1
+modern,现代,Modern Day,ModernStage,ModernMowers,,,,,,,,,

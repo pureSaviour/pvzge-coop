@@ -19,7 +19,11 @@ function alignAnimation(state, progress, looping) {
   const difference = Math.abs(target - state.currentTime);
   // A looping walk just before and just after its boundary is nearly in phase.
   const drift = looping ? Math.min(difference, Math.abs(duration - difference)) : difference;
-  if (drift > ANIMATION_DRIFT_SECONDS) state.currentTime = target;
+  if (drift > ANIMATION_DRIFT_SECONDS) {
+    const from = state.currentTime / duration;
+    state.currentTime = target;
+    return { from, to: target / duration, driftMs: Math.round(drift * 1000) };
+  }
 }
 
 export function createEngine(ctx, log = () => {}) {
@@ -411,7 +415,8 @@ export function createEngine(ctx, log = () => {}) {
     }
     if (event) tracked.started = true;
     return [state.name, tracked.id, state.playTimes || 0,
-      Math.round(Math.min(1, Math.max(0, state.currentTime / state.totalTime || 0)) * 1000) / 1000, db.timeScale];
+      Math.round(Math.min(1, Math.max(0, state.currentTime / state.totalTime || 0)) * 1000) / 1000,
+      (Number.isFinite(db.timeScale) ? db.timeScale : 1) * (Number.isFinite(state.timeScale) ? state.timeScale : 1)];
   }
 
   function watchZombieAnimation(id, lane, onStart) {
@@ -447,6 +452,9 @@ export function createEngine(ctx, log = () => {}) {
       haveImp: typeof z?.haveImp === 'boolean' ? z.haveImp : undefined,
       potions: z && [z.potionSpeedLevel || 0, z.potionToughnessLevel || 0, !!z.potionInvisible],
       knightHp: knightHelmetHealth(z),
+      elevation: Square.SquareHeight > 0 && Number.isFinite(z?.height) && Number.isFinite(z?.depth)
+        ? (z.height - z.depth) / Square.SquareHeight : undefined,
+      facing: Number.isFinite(z?.scale) && z.scale !== 0 ? Math.sign(z.scale) : undefined,
     };
   }
 
@@ -522,7 +530,7 @@ export function createEngine(ctx, log = () => {}) {
 
   // Keep the real renderer, armors and collision bounds, but drive movement and damage from the authority.
   // Restore instance methods before releasing a zombie because the game can reuse pooled components.
-  function trackReplicaZombie(id, lane) {
+  function trackReplicaZombie(id, lane, onAnimation = () => {}) {
     const Square = findClass('Square');
     const z = findLaneZombie(Square, lane, id) || characterPool('zombie').find(z => z.uuid === id);
     if (!z?.node?.isValid || !Square.SquareWidth) return null;
@@ -558,16 +566,33 @@ export function createEngine(ctx, log = () => {}) {
     Object.assign(z, guards);
     let pose = null;
     let lastAnimation = null;
+    let fallback = null;
+    let animatedDisplay = null;
+    let originalSpeed;
     return {
       syncKnightHelmet: knightHelmet?.sync,
-      position(boardX, row, motionPose, visual) {
+      position(boardX, row, motionPose, visual, playbackScale = 1, elevation = visual?.elevation) {
         if (!z.node?.isValid || !z.isAlive()) return;
         const start = Square.getSquareWorldPosition(row, 0);
         const floor = Square.getLane(row)?.floorY;
         if (row !== z.lIndex && Number.isFinite(floor)) z.worldPositionY = floor;
         z.worldPositionX = start.x + boardX * Square.SquareWidth;
         const display = z.body?.db;
-        const { animation, ignited, haveImp, potions } = visual || {};
+        const { animation, ignited, haveImp, potions, facing } = visual || {};
+        if (Number.isFinite(elevation) && Square.SquareHeight > 0) {
+          const offset = elevation * Square.SquareHeight;
+          z.height = Math.max(0, offset);
+          z.depth = Math.max(0, -offset);
+        }
+        if ((facing === 1 || facing === -1) && Number.isFinite(z.scale) && Math.sign(z.scale) !== facing) {
+          z.scale = Math.abs(z.scale) * facing;
+        }
+        const displayChanged = display !== animatedDisplay;
+        if (displayChanged) {
+          if (animatedDisplay && Number.isFinite(originalSpeed)) animatedDisplay.timeScale = originalSpeed;
+          animatedDisplay = display;
+          originalSpeed = display?.timeScale;
+        }
         if (typeof ignited === 'boolean' && z.ignited !== ignited) z.ignite?.(ignited);
         if (typeof haveImp === 'boolean' && 'haveImp' in z && z.haveImp !== haveImp) z.haveImp = haveImp;
         if (Array.isArray(potions)) {
@@ -580,23 +605,33 @@ export function createEngine(ctx, log = () => {}) {
           const [name, id, times, progress, speed] = animation;
           const controller = display?.armature?.()?.animation;
           if (controller && (!controller.animationNames || controller.animationNames.includes(name))) {
-            if (animation !== lastAnimation) {
-              const state = controller.lastAnimationState;
-              if (lastAnimation?.[1] !== id || lastAnimation?.[0] !== name || (state?.name && state.name !== name)) {
+            const state = controller.lastAnimationState;
+            const replaced = displayChanged || (state?.name && state.name !== name);
+            if (animation !== lastAnimation || replaced) {
+              if (lastAnimation?.[1] !== id || lastAnimation?.[0] !== name || replaced) {
                 z.body.playAnimation(name, times || 0, 0, Math.min(.999, Math.max(0, progress || 0)));
+                onAnimation('play', visual, { localName: state?.name, replaced: Boolean(replaced) });
               } else {
-                alignAnimation(state, progress, !times);
+                const correction = alignAnimation(state, progress, !times);
+                if (correction) onAnimation('seek', visual, correction);
               }
               lastAnimation = animation;
             }
-            if (Number.isFinite(speed)) display.timeScale = speed;
+            fallback = null;
+            display.timeScale = (Number.isFinite(speed) ? speed : 1) * playbackScale;
+            // The wire speed already includes the authoritative animation state's multiplier.
+            const current = controller.lastAnimationState;
+            if (current?.name === name && Number.isFinite(current.timeScale)) current.timeScale = 1;
             return;
           }
         }
-        if (!lastAnimation && pose === motionPose) return;
+        if (display) display.timeScale = playbackScale;
+        const reason = animation?.[0] ? (display?.armature?.()?.animation ? 'unknown-action' : 'missing-armature') : 'no-animation-sample';
+        if (fallback !== reason) onAnimation('fallback', visual, { reason, motionPose });
+        fallback = reason;
+        if (!lastAnimation && pose === motionPose && !displayChanged) return;
         lastAnimation = null;
         pose = motionPose;
-        if (display) display.timeScale = 1;
         if (pose === 'walk') z.playWalk(.1);
         else if (pose === 'eat') z.playEat(0);
         else z.playIdle(.1);
@@ -606,6 +641,7 @@ export function createEngine(ctx, log = () => {}) {
         try { update(); } finally { applyingHealth = false; }
       },
       close(message) {
+        if (animatedDisplay) animatedDisplay.timeScale = Number.isFinite(originalSpeed) ? originalSpeed : 1;
         knightHelmet?.close();
         if (detachFrameEvents && z.node?.isValid) spawnDisplay.addEventListener(frameEvent, listener, z);
         for (const [key, owned, value] of originals) {
