@@ -2,7 +2,7 @@
 import { esc } from './overlay.js';
 import { SIDES } from '../../../shared/protocol.js';
 import { cardStatus, itemChoice, itemSlotStatus, REASON_TEXT } from '../match/economy.js';
-import { MAX_FOG_COLUMNS } from '../game/items.js';
+import { cannonImpactCells, MAX_FOG_COLUMNS } from '../game/items.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 
@@ -23,7 +23,10 @@ export class Hud {
       match.on('change', () => this.update()),
       match.on('select', () => this.update()),
       match.on('notice', (reason, level = 'warning') => overlay.toast(REASON_TEXT[reason] || reason || '无法使用', level, 1600)),
-      match.on('visual', v => { if (v.handler === 'sandstorm') this.sandstorm(v); }),
+      match.on('visual', v => {
+        if (v.handler === 'sandstorm') this.sandstorm(v);
+        else if (v.handler === 'bombardment') this.cannonImpact(v);
+      }),
       overlay.onAction('hud', (action, arg, el) => this.act(action, arg, el)),
       overlay.onAction('hudCards', (action, arg, el) => this.act(action, arg, el)),
       overlay.onAction('itemMenu', (action, arg) => this.act(action, arg)),
@@ -330,6 +333,23 @@ export class Hud {
     }
     el.animate([{ transform: 'translateX(0)', opacity: 0.9 }, { transform: `translateX(${distance}px)`, opacity: 0.9 }, { opacity: 0 }],
       { duration: 1800, easing: 'ease-in' }).onfinish = () => el.remove();
+  }
+
+  cannonImpact(v) {
+    if (this.state?.phase !== 'running') return;
+    const rects = this.rects();
+    for (const [lane, col] of cannonImpactCells(v.cells)) {
+      const rect = rects?.[lane]?.[col];
+      if (!rect) continue;
+      const impact = document.createElement('div');
+      impact.className = 'cannon-impact';
+      impact.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.right - rect.left}px;height:${rect.bottom - rect.top}px`;
+      this.overlay.layers.toast.appendChild(impact);
+      impact.animate([
+        { transform: 'scale(.35)', opacity: 1 },
+        { transform: 'scale(1.18)', opacity: 0 },
+      ], { duration: 420, easing: 'ease-out' }).onfinish = () => impact.remove();
+    }
   }
 
   dispose() {

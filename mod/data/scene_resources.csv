@@ -5,5 +5,6 @@
 # texture: 模组内的图标贴图（png，留空则用 icon 列的 emoji 画一个）
 world,resource_id,name_zh,name_en,icon,start,max,passive_per_30s,kill_plant_ratio,mower_bonus,texture
 egypt,scene_energy,绷带,Bandage,🩹,1,5,1,0.01,1,assets/egypt/bandage.png
+pirate,scene_energy,火药,Gunpowder,💣,1,5,1,0.01,1,
 dark,scene_energy,魔力,Mana,🧪,1,5,1,0.01,1,
 dino,scene_energy,野性,Wildness,🦖,1,5,1,0.01,1,

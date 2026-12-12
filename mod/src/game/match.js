@@ -149,7 +149,11 @@ export class MatchController extends Emitter {
       const time = authority?.econ.t ?? replica?.playTime;
       return Number.isFinite(time) ? time - v.at : undefined;
     } : null;
-    try { if (await playItemVisual(this.engine, v, this.textures, elapsed)) return; }
+    try {
+      const result = await playItemVisual(this.engine, v, this.textures, elapsed);
+      if (result && v.handler === 'bombardment' && result !== true) this.emit('visual', result);
+      if (result) return;
+    }
     catch (e) { this.log('item visual ' + v.handler + ': ' + e.message); }
     this.emit('visual', elapsed ? { ...v, elapsed } : v);
   }

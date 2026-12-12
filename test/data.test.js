@@ -28,6 +28,7 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.deepEqual(t.world('dino').items.map(i => i.handler), ['dino']);
   assert.deepEqual(dark.items.map(i => i.handler), ['fog', 'potion']);
   assert.equal(t.world('egypt').resource.name, '绷带');
+  assert.equal(t.world('pirate').resource.name, '火药');
   assert.equal(t.world('modern').resource, null);
   for (const w of t.worlds) assert.ok(w.zombies.length >= 5, w.id + ' has zombies');
   // every shipped zombie id must exist in the game (list exported by the probe)
@@ -44,7 +45,7 @@ test('tables: shipped CSVs load without warnings', () => {
       if (i.handler === 'dino') assert.deepEqual(i.options.map(o => o.type).sort(), [...game.dinosaurs].sort());
       else if (i.handler === 'potion') assert.deepEqual(i.options.map(o => o.type).sort(), game.plants.filter(p => p.startsWith('zombiepotion_')).sort());
       else if (i.handler === 'fog') assert.deepEqual(i.options.map(o => [o.param, o.cost]), [1, 2, 3, 4, 5].map(n => [n, n]));
-      else assert.ok(['sandstorm', 'necromancy'].includes(i.handler), i.handler);
+      else assert.ok(['sandstorm', 'necromancy', 'bombardment'].includes(i.handler), i.handler);
       for (const choice of [i, ...i.options]) assert.ok(choice.cost >= 1 && choice.cost <= w.resource.max, i.id);
     }
     if (w.resource) assert.ok(w.resource.max <= 5, w.id);
