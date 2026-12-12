@@ -40,6 +40,11 @@ export function createBotLawn(world) {
   });
   const handle = e => ({
     id: e.id, kind: e.kind, snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
+    damage: amount => {
+      e.hp = Math.max(0, e.hp - amount);
+      if (e.hp === 0) remove(e);
+      return { ok: true };
+    },
     moveToCell: (lane, col) => { e.lane = lane; e.col = col; e.x = col; return true; },
     eliminate: () => { remove(e); return { ok: true }; },
   });

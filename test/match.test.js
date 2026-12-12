@@ -15,7 +15,7 @@ const tables = buildTables(texts);
 const game = JSON.parse(fs.readFileSync(new URL('../docs/game-ids.json', import.meta.url), 'utf8'));
 
 test('native seed bank uses an independent visible scene item bar in each world', () => {
-  const expected = { dark: ['fog', 'potions'], dino: ['dinosaur'], egypt: ['sandstorm', 'raise_dead'] };
+  const expected = { dark: ['fog', 'potions'], dino: ['dinosaur'], egypt: ['sandstorm', 'raise_dead'], pirate: ['pirate_cannon'] };
   for (const [id, items] of Object.entries(expected)) {
     const world = tables.world(id);
     const html = Hud.prototype.barHtml.call({

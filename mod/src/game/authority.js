@@ -259,8 +259,8 @@ export class Authority {
     }
     if (!result.ok) this.econ.refund(card);
     if (result.ok && result.visual) this.emitVisual(result.visual, false);
-    if (result.ok && card.handler === 'fog') {
-      try { this.sendSnapshot(); } catch (e) { this.log('fog snapshot: ' + e.message); }
+    if (result.ok && (card.handler === 'fog' || card.handler === 'bombardment')) {
+      try { this.sendSnapshot(); } catch (e) { this.log(card.handler + ' snapshot: ' + e.message); }
     }
     return reply(result.ok, result.ok ? null : result.reason || 'spawn-failed');
   }

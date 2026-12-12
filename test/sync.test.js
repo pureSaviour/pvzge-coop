@@ -7,7 +7,7 @@ import { Authority } from '../mod/src/game/authority.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from '../mod/src/game/nativeArmor.js';
-import { SceneItems } from '../mod/src/game/items.js';
+import { playItemVisual, SceneItems } from '../mod/src/game/items.js';
 import { M, packEntity, unpackEntity } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
 import { fakeGame, fakeEngine, flush } from './fakeGame.js';
@@ -977,6 +977,101 @@ test('dinosaur summon: energy spent, replica gets a visual copy; no mower reward
   A.tick(0.1);
   assert.equal(authority.econ.energy, 2);
   assert.ok(toReplica.filter(msg => msg.k === M.SNAP).every(msg => !('mowers' in msg)));
+});
+
+test('pirate cannon charges once and both players see the same five deck squares', async t => {
+  const card = 'pirate_cannon';
+  assert.deepEqual(tables.worlds.filter(w => w.items.some(i => i.id === card)).map(w => w.id), ['pirate']);
+
+  const host = fakeGame(), client = fakeGame();
+  const spawnClient = client.ctx.spawns.spawn;
+  client.ctx.spawns.spawn = async request => {
+    if (request.kind !== 'plant') return spawnClient(request);
+    const { laneIndex, columnIndex } = request.at;
+    return { ok: true, entities: [client.add(request.kind, request.type, laneIndex, columnIndex, 800)] };
+  };
+  const deck = [[0, 0], [1, 3], [2, 1], [3, 2], [4, 0]];
+  const sent = [], hostImpacts = [], clientImpacts = [];
+  const hostEngine = {
+    ...fakeEngine(),
+    cannonTargetAvailable: (lane, col) => col >= 4 || deck.some(([l, c]) => l === lane && c === col),
+    playCannonImpact: (lane, col) => hostImpacts.push([lane, col]),
+  };
+  const clientEngine = { ...fakeEngine(), playCannonImpact: (lane, col) => clientImpacts.push([lane, col]) };
+  const authority = new Authority({ ctx: host.ctx, engine: hostEngine, world: tables.world('pirate'),
+    loadout: { zombies: ['pirate'] }, onVisual: msg => playItemVisual(hostEngine, msg),
+    send: msg => sent.push(JSON.parse(JSON.stringify(msg))) });
+  const replica = new Replica({ ctx: client.ctx, engine: clientEngine, send() {},
+    onVisual: msg => playItemVisual(clientEngine, msg) });
+  t.after(() => { authority.stop(); replica.stop(); });
+  authority.begin();
+  replica.begin();
+
+  // Two plants share an eligible square. Other valid squares can be empty.
+  const plants = ['peashooter', 'pumpkin'].map(type => host.add('plant', type, 1, 3, 800));
+  const clientPlant = client.add('plant', 'peashooter', 1, 3, 800);
+  const unaffected = [
+    host.add('zombie', 'pirate', 1, 3, 800), host.add('armor', 'helmet', 1, 3, 800),
+    host.add('plant', 'peashooter', 1, 2, 800), host.add('plant', 'peashooter', 1, 4, 800),
+  ];
+  const command = { k: M.CMD, op: 'useItem', id: card, lane: null, col: null };
+  await authority.onCommand({ ...command, seq: 1 });
+  assert.equal(sent.at(-1).reason, 'locked');
+  for (let i = 0; i < 60; i++) host.tick(1);
+  authority.econ.energy = 3;
+  await authority.onCommand({ ...command, seq: 2 });
+  assert.equal(sent.at(-1).ok, true);
+  await authority.onCommand({ ...command, seq: 2 });  // retry after a missing ACK
+  await authority.onCommand({ ...command, seq: 3 });
+  assert.equal(sent.at(-1).reason, 'cooldown');
+  assert.equal(authority.econ.cooldownLeft(card), 45);
+  assert.equal(authority.econ.energy, 0);
+  assert.equal(authority.econ.stats.itemsUsed, 1);
+
+  const events = sent.filter(msg => msg.k === M.ITEM);
+  assert.equal(events.length, 1);
+  const [event] = events;
+  assert.equal(event.handler, 'bombardment');
+  assert.deepEqual([...event.cells].sort(), deck);
+  assert.deepEqual(hostImpacts, event.cells);
+  assert.deepEqual(plants.map(p => p.getHealth().current), [500, 500]);
+  assert.ok(unaffected.every(h => h.getHealth().current === 800));
+  replica.onMessage(event);
+  replica.onMessage(event);
+  await flush();
+  assert.deepEqual(clientImpacts, event.cells);
+  assert.equal(clientPlant.getHealth().current, 800);
+  const snapshot = sent.find(msg => msg.k === M.SNAP && msg.frame > event.frame);
+  assert.ok(snapshot);
+  replica.onMessage(snapshot);
+  await flush();
+  for (const plant of plants) {
+    assert.equal(replica.byRemote.get(plant.id).handle.getHealth().current, 500);
+  }
+});
+
+test('pirate cannon samples without replacement and refunds if five tiles are unavailable', async t => {
+  const game = fakeGame();
+  const world = tables.world('pirate');
+  const sent = [];
+  const engine = { ...fakeEngine(), cannonTargetAvailable: lane => lane === 0 };
+  const authority = new Authority({ ctx: game.ctx, engine, world, loadout: { zombies: ['pirate'] },
+    send: msg => sent.push(msg) });
+  t.after(() => authority.stop());
+  authority.begin();
+  for (let i = 0; i < 60; i++) game.tick(1);
+  authority.econ.energy = 3;
+  await authority.onCommand({ seq: 1, op: 'useItem', id: 'pirate_cannon' });
+  assert.equal(sent.at(-1).reason, 'no-target');
+  assert.equal(authority.econ.energy, 3);
+  assert.ok(!sent.some(msg => msg.k === M.ITEM));
+  assert.equal(authority.econ.cooldownLeft('pirate_cannon'), 0);
+
+  engine.cannonTargetAvailable = () => true;
+  authority.items.random = () => .99;
+  await authority.onCommand({ seq: 2, op: 'useItem', id: 'pirate_cannon' });
+  assert.equal(sent.at(-1).ok, true);
+  assert.deepEqual(sent.find(msg => msg.k === M.ITEM).cells, [[4, 3], [4, 2], [4, 1], [4, 0], [3, 3]]);
 });
 
 test('repeat fog purchases add rightmost columns without charging above the limit', async t => {

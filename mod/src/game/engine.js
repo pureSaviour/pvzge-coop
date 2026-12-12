@@ -724,6 +724,39 @@ export function createEngine(ctx, log = () => {}) {
   }
 
 
+  function cannonTargetAvailable(lane, col) {
+    const square = findClass('Square');
+    if (typeof square?.getLnC !== 'function') return undefined;
+    const cell = square.getLnC(lane, col);
+    if (!cell || cell.isInLawn?.() === false) return false;
+    return cell.isSolidOrDeck?.();
+  }
+
+  function playCannonImpact(lane, col) {
+    const square = findClass('Square');
+    const cell = square?.getLnC?.(lane, col);
+    const layer = cell?.inLane?.prjLayer;
+    const point = cell?.plantPoint?.worldPosition ?? cell?.node?.worldPosition;
+    if (!layer || !point) return false;
+    // Use only the particle. Native explosion actions also damage the lawn.
+    let node;
+    try {
+      const prefab = globalThis.System?.get?.('chunks:///_virtual/Particles.ts')?.particle?.explosion?.(false);
+      const spawn = globalThis.System?.get?.('chunks:///_virtual/NodePools.ts')?.instantiatePooly;
+      if (!prefab || !spawn) return false;
+      node = spawn(prefab);
+      if (!node) return false;
+      node.parent = layer;
+      node.worldPosition = point;
+      node.setScale?.(.55, .55, .55);
+      return true;
+    } catch (e) {
+      node?.destroy?.();
+      log('pirate cannon visual: ' + e.message);
+      return false;
+    }
+  }
+
   // currentMowerLanes[lane] turns false when that lane launches (LawnMower#launch).
   function mowerLanes() {
     const lanes = levelController()?.currentMowerLanes;
@@ -749,6 +782,7 @@ export function createEngine(ctx, log = () => {}) {
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, zombieFrame,
     trackReplicaZombie, watchZombieAnimation, watchPlantDefeats, playPlantDefeat, playSandstorm, holdPlantStart,
+    cannonTargetAvailable, playCannonImpact,
     watchSunDrops: () => watchSunDrops(cc, findClass('Square'), findClass('sun')),
     mirrorSunDrops: () => mirrorSunDrops(cc, findClass('Square'), findClass('sun')),
   };

@@ -57,7 +57,7 @@
 | `moved` | 植物方 → 僵尸方 | `ents: EntityTuple[]`，在事件时间应用不连续位移，目前用于沙尘暴逐格移动。 |
 | `impact` | 植物方 → 僵尸方 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 植物方 → 僵尸方 | `id` 必填。可带 `effect: 'burn' \| 'smash' \| 'mower'`、攻击者生命 ID `source`、`position: [lane, boardX]`。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
-| `item` | 植物方 → 僵尸方 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`。表示一次视觉事件。 |
+| `item` | 植物方 → 僵尸方 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，海盗炮 `{handler: 'bombardment', cells: [lane, col][]}`。表示一次视觉事件。 |
 | `snap` | 植物方 → 僵尸方 | `baseline, ready, econ, ents, sceneItems, mowers, mowerFrames, sunDrops`，约每 `250 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 植物方 → 僵尸方 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`native`、`surrender`、`left`、`disconnect`。植物方保留终局，在同一局重连时补发。 |
 
@@ -170,7 +170,7 @@ type EntityTuple = [
 | --- | --- |
 | [`rules.csv`](../mod/data/rules.csv) | `world, stage, mowers, enabled, night` 及起始资源、计时和放置配置。`brain_rates` 用 `\|` 分隔六档每秒收入。`plant_max_col` 当前用于机器人种植。 |
 | [`zombies.csv`](../mod/data/zombies.csv) | `world, zombie_id, brain_cost, cooldown_s, unlock_s, order, enabled`。 |
-| [`scene_resources.csv`](../mod/data/scene_resources.csv) | `world, resource_id, start, max, passive_per_30s, kill_plant_ratio, mower_bonus, icon, texture`，另有显示名。当前三个场景道具世界采用 `0–5` 格能量。 |
+| [`scene_resources.csv`](../mod/data/scene_resources.csv) | `world, resource_id, start, max, passive_per_30s, kill_plant_ratio, mower_bonus, icon, texture`，另有显示名。场景道具世界采用 `0–5` 格能量。 |
 | [`scene_items.csv`](../mod/data/scene_items.csv) | `world, item_id, target, min_col, handler, entity_type, param, cost, cooldown_s, unlock_s, order, texture, placements, option_cooldowns`，另有显示名和 `icon`。配置了资源的世界才可使用这些道具卡。 |
 | [`scene_item_options.csv`](../mod/data/scene_item_options.csv) | `world + item_id` 关联道具，`option_id` 在该道具内唯一。选项可覆盖 `cost, cooldown_s, unlock_s, entity_type, param`，行序控制菜单顺序。 |
 

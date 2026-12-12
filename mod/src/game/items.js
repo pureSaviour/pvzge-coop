@@ -12,6 +12,8 @@ export const SANDSTORM_STEP_MS = 150;
 export const SANDSTORM_TAIL_SECONDS = 0.85;
 export const MAX_FOG_COLUMNS = 5;
 const BACK_LINE = 8;
+const CANNON_SHOTS = 5;
+const PLANT_HALF_COLUMNS = 4;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Potions sit on the plant layer but belong to the zombie side: they must not count as plants.
@@ -48,7 +50,21 @@ const EFFECTS = new Map([
     visual: (engine, v, textures, elapsed) => engine.playSandstorm?.(v.lane, v.from, v.to, textures?.items?.sandstorm, v.seconds, elapsed),
   }],
   ['necromancy', { use: (items, card) => items.necromancy(card) }],
+  ['bombardment', {
+    use: (items, card) => items.bombardment(card.param),
+    // Return any unrendered cells to the HUD so a partial native failure still shows all five.
+    visual: (engine, v) => {
+      const missing = cannonImpactCells(v.cells).filter(([lane, col]) => !engine.playCannonImpact?.(lane, col));
+      return missing.length ? { ...v, cells: missing } : true;
+    },
+  }],
 ]);
+
+export function cannonImpactCells(cells) {
+  return Array.isArray(cells) ? cells.slice(0, CANNON_SHOTS).filter(cell =>
+    Array.isArray(cell) && Number.isInteger(cell[0]) && cell[0] >= 0 && cell[0] < LANES
+    && Number.isInteger(cell[1]) && cell[1] >= 0 && cell[1] < PLANT_HALF_COLUMNS) : [];
+}
 
 export function playItemVisual(engine, visual, textures, elapsed) {
   return EFFECTS.get(visual.handler)?.visual?.(engine, visual, textures, elapsed);
@@ -179,6 +195,37 @@ export class SceneItems {
     const pool = [...list], out = [];
     while (pool.length && out.length < n) out.push(pool.splice(Math.floor(this.random() * pool.length), 1)[0]);
     return out;
+  }
+
+  bombardment(damage) {
+    if (!Number.isFinite(damage) || damage <= 0 || !this.ctx.entities?.listInCell) {
+      return { ok: false, reason: 'unsupported' };
+    }
+    const candidates = [];
+    for (let lane = 0; lane < LANES; lane++) {
+      for (let col = 0; col < PLANT_HALF_COLUMNS; col++) {
+        if (this.engine.cannonTargetAvailable?.(lane, col) !== false) candidates.push([lane, col]);
+      }
+    }
+    if (candidates.length < CANNON_SHOTS) return { ok: false, reason: 'no-target' };
+    const cells = this.pick(candidates, CANNON_SHOTS);
+    // Sample every struck cell before changing the board. One plant may occupy more than one cell.
+    const targets = new Map();
+    for (const [lane, col] of cells) {
+      for (const plant of this.ctx.entities.listInCell(lane, col, { kind: 'plant', team: 'plant', alive: true })) {
+        if (!isPotion(plant.codename)) targets.set(plant.id, plant);
+      }
+    }
+    this.log(`pirate cannon: ${cells.map(cell => cell.join(',')).join(' ')}; ${targets.size} plants in range`);
+    this.visual({ handler: 'bombardment', cells });
+    for (const plant of targets.values()) {
+      try {
+        if (!plant.isAlive()) continue;
+        const result = plant.damage(damage, { flash: true });
+        if (result?.ok === false) this.log(`pirate cannon damage ${plant.id}: ${result.reason}`);
+      } catch (e) { this.log('pirate cannon damage: ' + e.message); }
+    }
+    return { ok: true };
   }
 
   // Cheap zombies of the world (no gargantuars) for the raised dead.
