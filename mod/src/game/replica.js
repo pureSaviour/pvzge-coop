@@ -6,6 +6,8 @@ import { MatchPause } from './matchPause.js';
 import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.js';
 import { readModernScene } from './modern.js';
 import { readWindFrame } from './sky.js';
+import { readCrisisStart } from './future.js';
+import { readDecaySuns } from '../../../shared/decaySun.js';
 import { RACK_TYPES } from './kongfu.js';
 
 const ORPHAN_GRACE_MS = 1500;
@@ -28,6 +30,8 @@ export class Replica {
     this.engine = engine;
     this.hasChiHole = world?.items?.some(item => item.handler === 'chiHole');
     this.hasWind = world?.items?.some(item => item.handler === 'turbulence');
+    this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
+    this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
     this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
     this.pause = new MatchPause(engine, send);
     this.send = send;
@@ -92,6 +96,8 @@ export class Replica {
     this.sounds = null;
     this.modern = null;
     this.wind = null;
+    this.crisisStart = null;
+    this.decaySuns?.clear();
     try { this.charges?.close(); } catch (e) { this.log('sky charge cleanup: ' + e.message); }
     this.charges = null;
     for (const command of this.waiting.values()) {
@@ -429,6 +435,7 @@ export class Replica {
     if (!this.running) return;
     this.modern = readModernScene(msg.sceneItems?.modern);
     if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
+    if (this.hasCrisis) this.crisisStart = readCrisisStart(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasThunder) {
       const charges = msg.sceneItems?.thunder;
       if (Array.isArray(charges) && (charges.length || this.charges)) {
@@ -523,6 +530,9 @@ export class Replica {
     }
     if (msg.k === M.SNAP) {
       if (msg.econ) this.econ = msg.econ;
+      // Input is live. Don't let an older queued playback frame bring a
+      // consumed button back after an acknowledgement.
+      if (this.hasDecaySuns) this.decaySuns = readDecaySuns(msg.sceneItems?.decaySun, msg.at);
       if (Array.isArray(msg.sceneItems?.fog)) this.fogColumns = fogColumnCount(msg.sceneItems.fog);
     }
     if (msg.k === M.IMPACT) {
@@ -638,6 +648,7 @@ export class Replica {
         break;
       }
       case M.ITEM:
+        if (msg.handler === 'decaySun') this.decaySuns?.delete(msg.id);
         this.playVisual(msg);
         break;
       case M.SNAP: this.onSnapshot(msg); break;

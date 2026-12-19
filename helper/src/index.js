@@ -17,7 +17,7 @@ import {
   PROTOCOL_VERSION, HELPER_PORT, PEER_PORT, DISCOVERY_PORT, C, M, MATCH_KINDS, SIDES, otherSide, decode, encode,
 } from '../../shared/protocol.js';
 
-export const HELPER_VERSION = '0.4.1';
+export const HELPER_VERSION = '0.4.2';
 
 export function parseArgs(argv) {
   const opts = { modPort: HELPER_PORT, peerPort: PEER_PORT, discoveryPort: DISCOVERY_PORT, allowOrigins: [], quiet: false, dumpDir: 'probe-dumps', bridge: true, bridgeDir: null };

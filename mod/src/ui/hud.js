@@ -6,9 +6,15 @@ import { cannonEffectCells, cannonFlightProgress, effectClock, GOLD_RUSH_DELAY, 
 import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 import { showSkyWind } from './skyOverlay.js';
+import { CRISIS_SECONDS } from '../game/future.js';
+import { DecaySunOverlay, decayBurst } from './decaySunOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
+  decaySun: '腐朽阳光 · 消耗 2 点能量，左侧四列随机落下 4 颗绿阳光。下落时点击，对光圈内每株植物造成 700 点伤害。未点击的每颗落地时获得 50 脑子。',
+  bombardment: '海盗炮 · 开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。炮击最多 3 格植物，击杀不回复火药',
+  pirateLanding: '海盗大登陆 · 消耗 2 格火药，无冷却。每行召唤 2 只荡索僵尸、1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸',
+  mechCrisis: `智械危机 · 消耗 2 点能量，己方机械单位（含僵王）的攻速、移速、攻击力和防御力均提高 50%，免疫脉冲黄桃，持续 ${CRISIS_SECONDS} 秒`,
   thunder: '电闪雷鸣 · 消耗 1 点能量，随机落雷，向相邻植物传导同极电荷',
   turbulence: '气流紊乱 · 消耗 2 点能量，僵尸移速提高 30% 持续 3 秒。飞行植物和飞天花盆上的植物无法攻击或阻挡，风停 1 秒后恢复',
   goldRush: `金矿热潮 · 每行鸡贼僵尸、机械牛各 1 只，${GOLD_RUSH_DELAY} 秒后每行淘金僵尸 2 只、骑牛竞技传奇和斗篷僵尸各 1 只`,
@@ -38,6 +44,7 @@ export class Hud {
       match.on('visual', v => {
         if (v.handler === 'sandstorm') this.sandstorm(v);
         else if (v.handler === 'bombardment') this.cannonEffect(v);
+        else if (v.handler === 'decaySun') decayBurst(overlay.layers.effects, this.rects(), v);
       }),
       overlay.onAction('hud', (action, arg, el) => this.act(action, arg, el)),
       overlay.onAction('hudCards', (action, arg, el) => this.act(action, arg, el)),
@@ -194,7 +201,12 @@ export class Hud {
     }
     const total = w?.rules.match_s || 480;
     const left = econ ? econ.timeLeft : total;
-    const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
+    const { lawn, replica } = this.match ?? {};
+    const start = lawn?.items?.crisisStart ?? replica?.crisisStart;
+    const now = lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
+    const seconds = start == null ? 0 : Math.ceil(CRISIS_SECONDS - Math.max(0, now - start) - 1e-8);
+    const crisis = seconds > 0 ? `<div class="crisis">⚙ 智械危机 · ${seconds} 秒</div>` : '';
+    const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${crisis}${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
     const waiting = !this.isZombie && s.zombieReady === false ? '<div class="hint">等待僵尸方选卡…计时尚未开始</div>' : '';
     const bot = this.isZombie && s.botLawn ? '<div class="bot-lawn">植物方是简化机器人，原版特殊能力需在真实对局中测试</div>' : '';
     return timer + corner + lost + waiting + bot;
@@ -264,6 +276,19 @@ export class Hud {
     const layer = this.overlay.layers.board;
     const s = this.state;
     let rects;
+    const source = this.match.lawn ?? this.match.replica;
+    const drops = s?.phase === 'running' && source?.decaySuns;
+    if (drops?.size) {
+      const now = this.match.lawn?.time ?? source.playTime ?? source.frozenTime;
+      const paused = !!(s.peerLost || source.pause?.held || this.engine.isPaused?.());
+      this.decayView ??= new DecaySunOverlay(this.overlay.layers.effects,
+        this.isZombie ? id => this.match.detonateSun(id) : null);
+      rects = this.rects();
+      this.decayView.sync(drops, now, rects, this.match.textures?.items?.decay_sun, paused);
+    } else if (this.decayView) {
+      this.decayView.clear();
+      this.decayView = null;
+    }
     const wind = s?.phase === 'running' && (this.match.lawn?.items?.wind ?? this.match.replica?.wind);
     if (wind || this.windCanvas) {
       const now = this.match.lawn?.time ?? this.match.replica?.playTime ?? this.match.replica?.frozenTime;
@@ -419,6 +444,7 @@ export class Hud {
 
   dispose() {
     this.windCanvas?.remove();
+    this.decayView?.clear();
     this.modernView?.clear();
     for (const [element, frame] of this.effectFrames || []) {
       cancelAnimationFrame(frame);

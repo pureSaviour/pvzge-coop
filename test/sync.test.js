@@ -1297,10 +1297,11 @@ test('pirate cannon clears all plants on three selected tiles and mirrors each d
   const list = host.ctx.entities.list;
   host.ctx.entities.list = q => q.kind === 'plant' && plants[2].isAlive() ? [...list(q), plants[2]] : list(q);
   const command = { k: M.CMD, op: 'useItem', id: card, lane: null, col: null };
+  for (let i = 0; i < 39; i++) host.tick(1);
   await authority.onCommand({ ...command, seq: 1 });
   assert.equal(sent.at(-1).reason, 'locked');
-  for (let i = 0; i < 60; i++) host.tick(1);
-  assert.equal(authority.econ.energy, 3);
+  host.tick(1);
+  assert.equal(authority.econ.energy, 2);
   authority.sendSnapshot(true);
   sent.splice(0).forEach(msg => replica.onMessage(msg));
   await flush();
@@ -1311,8 +1312,8 @@ test('pirate cannon clears all plants on three selected tiles and mirrors each d
   await authority.onCommand({ ...command, seq: 2 });  // retry after a missing ACK
   await authority.onCommand({ ...command, seq: 3 });
   assert.equal(sent.at(-1).reason, 'cooldown');
-  assert.equal(authority.econ.cooldownLeft(card), 30);
-  assert.equal(authority.econ.energy, 1, 'one payment and no cannon kill rewards');
+  assert.equal(authority.econ.cooldownLeft(card), 20);
+  assert.equal(authority.econ.energy, 0, 'one payment and no cannon kill rewards');
   assert.equal(authority.econ.stats.plantsKilled, 4);
   assert.equal(authority.econ.stats.itemsUsed, 1);
 
@@ -1343,7 +1344,8 @@ test('pirate cannon clears all plants on three selected tiles and mirrors each d
   assert.ok(targetIds.every(id => !replica.byRemote.has(id)));
   assert.ok(replica.byRemote.get(authority.plantIds.get(unaffected[0].id)).handle.isAlive(), 'the adjacent tile survives');
   assert.deepEqual(clientImpacts, event.cells, 'the snapshot does not replay an already displayed impact');
-  for (let i = 0; i < 29; i++) host.tick(1);
+  authority.econ.addEnergy(2);
+  for (let i = 0; i < 19; i++) host.tick(1);
   assert.equal(authority.econ.validate(card).reason, 'cooldown');
   host.tick(1);
   assert.equal(authority.econ.validate(card).ok, true);

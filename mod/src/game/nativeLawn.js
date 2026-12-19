@@ -4,6 +4,7 @@ import { MatchPause } from './matchPause.js';
 import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
 import { SceneItems, isPotion, plantSunCost } from './items.js';
 import { RACK_TYPES } from './kongfu.js';
+import { readDecaySuns } from '../../../shared/decaySun.js';
 
 // The native zombie adapter only accepts columns 0-8 (probe: columns 9/10 -> cell-unavailable).
 export const NATIVE_MAX_COL = 8;
@@ -92,6 +93,9 @@ export class NativeLawn {
       this.pause.start(this.ctx);
     }
     if (msg.k === M.RESYNC) this.sendSnapshot(true);
+    if (msg.k === M.SNAP && this.items.handlers.has('decaySun')) {
+      this.decaySuns = readDecaySuns(msg.sceneItems?.decaySun, this.time);
+    }
     if (msg.k === M.REMOVED && isZombieLife(msg.id)) {
       // The referee may confirm a missing lifetime before our second scan.
       // Never eliminate the next occupant of a recycled UUID.
@@ -312,7 +316,17 @@ export class NativeLawn {
     if (this.running) this.send({ k: M.EXECUTED, seq: msg.seq, ...result });
   }
 
-  async executeCommand({ id, lane, col, option }) {
+  async executeCommand({ id, lane, col, option, op }) {
+    if (op === 'detonateSun' && this.running) {
+      try {
+        const result = this.items.detonateSun(id, lane, col);
+        if (result.ok) this.sendSnapshot();
+        return result;
+      } catch (e) {
+        this.log('decay sun: ' + e.message);
+        return { ok: false, reason: 'unsupported' };
+      }
+    }
     const base = [...this.world.zombies, ...this.world.items].find(card => card.id === id && card.enabled);
     const card = base && itemChoice(base, option);
     if (!this.running || !card) return { ok: false, reason: 'unknown-card' };
@@ -519,6 +533,7 @@ export class NativeLawn {
 
   stop() {
     this.running = false;
+    this.decaySuns?.clear();
     this.items.close();
     for (const id of this.known.keys()) this.forgetEntity(id);
     this.plantIds.clear();

@@ -9,6 +9,7 @@ import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
+import { createMechCrisis } from './future.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, prepareWeaponRacks, rackCell, spawnWeaponRack } from './kongfu.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
@@ -899,6 +900,17 @@ export function createEngine(ctx, log = () => {}) {
       catch (e) { log('sky charge snapshot: ' + e.message); }
     },
     mirrorSkyCharges: () => mirrorSkyCharges(findClass('Square')),
+    createMechCrisis: () => createMechCrisis(zombieClass()),
+    damagePlantLayer(id, lane, col, amount) {
+      // Plant.dealDamage redirects an entire stack to its front layer.
+      // Apply this hit directly to each plant and retain native damage rules.
+      const plant = findPlant(id);
+      if (typeof plant?.dealNormalDamage !== 'function') return false;
+      if (!plant.dead && plant.plantInLnC?.lIndex === lane && plant.plantInLnC.cIndex === col) {
+        plant.dealNormalDamage(amount, 3);
+      }
+      return true;
+    },
     startTurbulence: () => startTurbulence(zombieClass(),
       globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.PlantPool, log),
     plantAnimation: id => characterAnimation(findPlant(id)),

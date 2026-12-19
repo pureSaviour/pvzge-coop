@@ -282,6 +282,17 @@ export class MatchController extends Emitter {
   }
 
   // Zombie player actions.
+  async detonateSun(id) {
+    const replica = this.replica;
+    if (this.state?.side !== SIDES.ZOMBIE || this.state.phase !== 'running' || this.state.peerLost ||
+        !replica?.running || replica.pause.held || this.engine.isPaused?.() || !replica.decaySuns?.has(id)) return;
+    const result = await replica.command('detonateSun', id);
+    if (this.replica !== replica || !replica.running) return;
+    if (result.ok || result.reason === 'sun-gone') replica.decaySuns?.delete(id);
+    else this.emit('notice', result.reason);
+    return result;
+  }
+
   place(card, lane, col, option) {
     if (this.state?.peerLost) return Promise.resolve({ ok: false, reason: 'disconnected' });
     if (!this.replica || this.state?.phase !== 'running') {

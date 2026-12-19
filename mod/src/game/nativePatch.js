@@ -31,6 +31,7 @@ export function patchMethods(install) {
     install((target, key, wrap) => {
       const off = patchMethod(target, key, wrap);
       if (off) undo.push(off);
+      return !!off;
     });
   } catch (e) {
     restore();

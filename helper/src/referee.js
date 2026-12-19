@@ -2,6 +2,7 @@
 // local bridge / guest socket, never from a side or winner supplied by a mod.
 import { M, SIDES, otherSide, isForfeit, isZombieLife, isPlantLife, matchClock, plantResult, RECONNECT_WINDOW_MS, PAUSE_REFRESH_MS, PEER_TIMEOUT_MS, SNAPSHOT_MS } from '../../shared/protocol.js';
 import { MatchEconomy } from '../../mod/src/match/economy.js';
+import { DecaySuns } from '../../shared/decaySun.js';
 
 const { PLANT, ZOMBIE } = SIDES;
 const BOARD = new Set([M.SPAWNED, M.ANIMATION, M.MOVED, M.IMPACT, M.ITEM, M.SNAP]);
@@ -16,6 +17,7 @@ export class Referee {
     this.paused = new Map();
     this.commands = new Map();
     this.pendingItems = new Set();
+    if (world.items.some(card => card.handler === 'decaySun')) this.suns = new DecaySuns();
     this.live = new Map();
     this.missing = new Set();
     this.localDeaths = new Set();
@@ -69,6 +71,12 @@ export class Referee {
       return;
     }
     this.econ.tick(seconds);
+    if (this.suns?.drops.size) {
+      this.econ.brains += this.suns.expire(this.econ.t, ({ id, lane, col }) => {
+        this.deliver(ZOMBIE, { k: M.ITEM, frame: ++this.frame, at: this.econ.t,
+          handler: 'decaySun', phase: 'land', id, lane, col });
+      });
+    }
     if (this.econ.timeLeft <= 0) this.finish(PLANT, 'timer');
   }
 
@@ -94,6 +102,7 @@ export class Referee {
   }
 
   close() {
+    this.suns?.drops.clear();
     clearTimeout(this.timeout);
     clearInterval(this.clock);
     this.timeout = this.clock = null;
@@ -174,11 +183,24 @@ export class Referee {
     const reject = reason => this.ack(seq, { ok: false, reason });
     if (!this.ready) return reject('not-running');
     if (this.paused.size) return reject('busy');
+    if (op === 'detonateSun') {
+      // Clicks are free. Ignore client coordinates, damage and rewards.
+      const drop = this.suns?.take(id, this.econ.t);
+      if (!drop) return reject('sun-gone');
+      const execute = { k: M.EXECUTE, seq, op, id, lane: drop.lane, col: drop.col };
+      this.commands.set(seq, { execute });
+      return this.deliver(PLANT, execute);
+    }
     if (this.pendingItems.has(id)) return reject('busy');
     const check = this.econ.validate(id, lane, col, option);
     if (!check.ok) return reject(check.reason);
     const { card } = check;
     if (op !== (card.kind === 'zombie' ? 'placeZombie' : 'useItem')) return reject('unknown-card');
+    if (card.handler === 'decaySun') {
+      this.econ.commit(card);
+      this.suns.cast(seq, this.econ.t);
+      return this.ack(seq, { ok: true, reason: null });
+    }
     if (card.kind === 'item') this.pendingItems.add(id);
     this.econ.commit(card);
     const execute = { k: M.EXECUTE, seq, id, lane, col, option };
@@ -189,8 +211,10 @@ export class Referee {
   executed({ seq, ok, reason }) {
     const pending = this.commands.get(seq);
     if (!pending?.execute) return;
-    this.pendingItems.delete(pending.card.id);
-    if (ok !== true) this.econ.refund(pending.card);
+    if (pending.card) {
+      this.pendingItems.delete(pending.card.id);
+      if (ok !== true) this.econ.refund(pending.card);
+    }
     this.ack(seq, { ok: ok === true, reason: ok === true ? null : String(reason || 'spawn-failed') });
   }
 
@@ -274,6 +298,8 @@ export class Referee {
       packet.deaths = this.recentDeaths.slice();
       // References inside snapshots must use the same frame numbers as the accepted events.
       const scene = packet.sceneItems = { ...msg.sceneItems };
+      if (this.suns?.drops.size) scene.decaySun = this.suns.snapshot(at);
+      else delete scene.decaySun;
       for (const key of ['storms', 'recentVisuals']) {
         if (Array.isArray(scene[key])) scene[key] = scene[key].map(v => this.visuals.get(v?.frame)).filter(Boolean);
       }
@@ -293,7 +319,7 @@ export class Referee {
     this.close();
     // A reservation is not a completed action. Cancel before copying the final stats.
     for (const request of this.commands.values()) {
-      if (request.execute) this.econ.refund(request.card);
+      if (request.execute && request.card) this.econ.refund(request.card);
     }
     this.pendingItems.clear();
     this.commands.clear();

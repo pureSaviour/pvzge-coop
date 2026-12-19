@@ -127,6 +127,50 @@ test('a discovered room falls back to reliable UDP when TCP is blocked, includin
   await until(() => !host.helper.lan.room && !guest.helper.lan.peer, 'release room');
 });
 
+test('pirate landing charges once and mirrors all 25 zombies across a reconnect', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('pirate');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('pirate');
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'pirate levels');
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'pirate begin');
+  const [cannon, landing] = tables.world('pirate').items;
+  const plant = host.game.add('plant', 'peashooter', 2, 3);
+  host.game.kill(plant.id);
+  host.game.interval(); // Fake lawn timers only run when advanced explicitly.
+  await until(() => guest.match.state.econ.energy === 2, 'gunpowder from a normal kill');
+  assert.equal((await guest.match.place(cannon)).reason, 'locked');
+  guest.match.useItem(landing);
+  await until(() => {
+    guest.game.tick(.2);
+    return guest.game.find('zombie').length === 25 && guest.match.state.econ.energy === 0;
+  }, 'pirate wave');
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'pirate baseline');
+  for (const { game } of [host, guest]) {
+    const zombies = game.find('zombie');
+    assert.equal(zombies.length, 25);
+    for (let lane = 0; lane < 5; lane++) {
+      assert.deepEqual(zombies.filter(z => z.lane === lane).map(z => z.codename).sort(),
+        ['cannon', 'pirate_captain', 'seagull', 'swashbuckler', 'swashbuckler']);
+    }
+  }
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'pirate verdict');
+  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+  assert.equal(guest.match.state.result.stats.brainsSpent, 0);
+});
+
 test('modern skills cross the helper sockets, including both portal clicks and the rift summon', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
@@ -183,6 +227,61 @@ test('modern skills cross the helper sockets, including both portal clicks and t
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'modern verdict');
   assert.equal(host.match.state.result.stats.itemsUsed, 7);
+});
+
+test('Future peers share the mech boost and remaining green suns across a reconnect', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  let active = false, casts = 0;
+  host.match.engine.createMechCrisis = () => ({
+    start() { active = true; casts++; }, update() {}, end() { active = false; }, close() { active = false; },
+  });
+  host.session.hostRoom('future');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('future');
+  host.session.setTestMode(true);
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Future levels');
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'Future begin');
+  const [card, sun] = tables.world('future').items;
+  assert.equal((await guest.match.place(card, null, null)).ok, true);
+  await until(() => { guest.game.tick(.1); return mirror.crisisStart != null; }, 'crisis countdown');
+  assert.equal(active, true);
+  assert.ok((await guest.match.place(sun, null, null)).ok);
+  await until(() => {
+    host.game.interval();
+    guest.game.tick(.1);
+    return mirror.decaySuns?.size === 4 && host.match.lawn.decaySuns?.size === 4;
+  }, 'four green suns');
+  const [{ id, lane, col }] = mirror.decaySuns.values();
+  const target = host.game.add('plant', 'wallnut', lane, col, 1500);
+  await host.match.detonateSun(id);
+  assert.equal(target.getHealth().current, 1500);
+  assert.ok((await guest.match.detonateSun(id)).ok);
+  assert.equal(target.getHealth().current, 800);
+  host.game.tick(3.25);
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'Future baseline');
+  assert.ok(Math.abs(mirror.playTime - mirror.crisisStart - 3.25) < 1e-8);
+  assert.equal(casts, 1);
+  assert.equal(mirror.decaySuns.size, 3);
+  assert.ok(!mirror.decaySuns.has(id));
+  assert.equal(target.getHealth().current, 800);
+  host.game.tick(1.75);
+  host.game.interval();
+  await until(() => { guest.game.tick(.1); return mirror.crisisStart == null; }, 'boost expiry');
+  assert.equal(active, false);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Future verdict');
+  assert.equal(host.match.state.result.stats.itemsUsed, 2);
 });
 
 test('Sky City relays the native lightning path and resumes in the one-second wind recovery', async t => {

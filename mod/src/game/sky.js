@@ -1,5 +1,6 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../match/economy.js';
 import { patchMethod, patchMethods } from './nativePatch.js';
+import { mechMovement } from './nativeMech.js';
 
 export const WIND_SECONDS = 3;
 export const STUN_SECONDS = WIND_SECONDS + 1;
@@ -99,40 +100,11 @@ function boostZombies(Zombie) {
   });
 }
 
-// Sky Zomboss moves via a Cocos tween. Track the tween itself so a new
-// jump, hypnosis or a mid-flight cast never compounds or resets its speed.
-function mechMovement() {
-  const Mech = native('SkyZombossMechZombie')?.SkyZombossMechZombie;
-  const zombies = native('CharacterManager')?.ZombiePool;
-  if (typeof Mech !== 'function' || typeof zombies?.pool !== 'function') return;
-  const boosted = new Map();
-  return windy => {
-    const moving = new Set();
-    if (windy && zombies.cm) {
-      for (const z of zombies.pool()) {
-        if (!(z instanceof Mech) || z.dead || z.hypnotized) continue;
-        const tween = z.moveTween;
-        if (typeof tween?.timeScale !== 'function' || typeof tween.getTimeScale !== 'function') continue;
-        moving.add(tween);
-        if (boosted.has(tween)) continue;
-        const speed = tween.getTimeScale();
-        if (!Number.isFinite(speed)) continue;
-        boosted.set(tween, speed);
-        tween.timeScale(speed * WIND_SPEED);
-      }
-    }
-    for (const [tween, speed] of boosted) {
-      if (moving.has(tween)) continue;
-      boosted.delete(tween);
-      if (tween.getTimeScale() === speed * WIND_SPEED) tween.timeScale(speed);
-    }
-  };
-}
-
 export function startTurbulence(Zombie, plants, log = () => {}) {
   if (typeof Zombie?.prototype?.walkPixelPerSecond !== 'function' || !plants?.cm || typeof plants.pool !== 'function') return;
   const stunned = new Map();
-  const moveMechs = mechMovement();
+  const moveMechs = mechMovement(native('SkyZombossMechZombie')?.SkyZombossMechZombie,
+    native('CharacterManager')?.ZombiePool, WIND_SPEED);
   let unboost;
   function stopBoost() {
     const restore = unboost;

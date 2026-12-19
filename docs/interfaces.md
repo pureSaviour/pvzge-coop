@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.2**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **6**，联机助手 **0.4.1**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.5**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -18,7 +18,7 @@
 
 | `t` | 方向 | 主要字段与行为 |
 | --- | --- | --- |
-| `hello` | 模组 → 助手 | `name, protocol`。协议 6 支持局域网 TCP、UDP 直连和分阵营发送资源信息。未通过协议校验的会话无法建房、加入或转发对局消息。 |
+| `hello` | 模组 → 助手 | `name, protocol`。协议 7 支持局域网 TCP、UDP 直连和分阵营发送资源信息。未通过协议校验的会话无法建房、加入或转发对局消息。 |
 | `welcome` | 助手 → 模组 | `helperVersion, protocol, transports, addresses`。协议匹配时 `transports` 为 `{lan: true, steam: false}`。协议不符时模组提示更新，忽略旧助手发送的房间和对局消息。 |
 | `host` / `hosting` | 请求 / 响应 | 请求携带 `transport` 与 `room: {name, hostName, meta}`。局域网 `lan` 返回 `port, addresses, roomId`。 |
 | `discover` / `rooms` | 请求 / 响应或自动推送 | 模组发送 `{transport: 'lan', on: true}` 立即主动搜房，`on: false` 停止轮询。助手返回 `rooms`，每项为 `{id, name, hostName, address, port, players, meta}`。 |
@@ -52,8 +52,8 @@
 | `native` | 两端 → 房主助手 | `event` 取 `ready`、`pause`、`death`、`plantKilled` 或 `house`。僵尸端报告的本地死亡触发草坪复核。只有房主助手可发出 `removed` 和 `end`。 |
 | `loadout` | 僵尸端 → 房主助手 | `zombies: string[]`、`items: string[]`，最多八张启用的僵尸卡。 |
 | `begin` | 房主助手 → 两端 | `econ, matchS, botLawn`。助手收到草坪运行和僵尸选卡事件后开局。 |
-| `cmd` | 玩家 → 房主助手 | 僵尸端提交 `seq, op, id, lane, col, option?`。放置使用 `placeZombie` 或 `useItem`，两端均可提交 `surrender` 或 `left`。 |
-| `execute` / `executed` | 房主助手 ↔ 原生草坪 | 助手校验后发 `seq, id, lane, col, option?`。草坪按序号去重，回复 `seq, ok, reason`，失败后助手退费。 |
+| `cmd` | 玩家 → 房主助手 | 僵尸端放置使用 `placeZombie` 或 `useItem`，提交 `seq, op, id, lane, col, option?`。点击腐朽阳光只提交 `seq, op: "detonateSun", id`，助手忽略客户端传入的坐标。两端均可提交 `surrender` 或 `left`。 |
+| `execute` / `executed` | 房主助手 ↔ 原生草坪 | 助手校验后发 `seq, id, lane, col, option?`。引爆阳光时另带 `op: "detonateSun"`，落点取自助手记录。草坪按序号去重，回复 `seq, ok, reason`。已扣费的放置指令失败时退费，引爆无需另付费用。 |
 | `resync` / `pause` | 房主助手 → 客户端 | 请求草坪发送基准快照，或向另一端传递 `paused` 状态。 |
 | `ack` | 房主助手 → 僵尸方 | `seq, ok, reason, econ`。重发同序号的请求可取得缓存结果。 |
 | `spawned` | 房主助手 → 两端 | `e: EntityTuple`，尽快生成新对象的镜像。 |
@@ -62,6 +62,7 @@
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower' \| 'chiHole' \| 'throwAway'`、攻击者生命 ID `source`、`position: [lane, boardX]`。黑洞吞噬和武器架顶飞植物时不需要攻击者 ID。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
 | `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，电闪雷鸣 `{handler: 'thunder', cells, sign}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。落雷按 `cells` 中的 `[lane, col]` 顺序回放，`sign` 为 `1` 或 `-1`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
+| `item`（腐朽阳光） | 房主助手 → 对应阵营 | `{handler: "decaySun", id, lane, col}` 让双方播放单格闪光。触地奖励另带 `phase: "land"`，仅发给僵尸方显示「+50 脑子」。 |
 | `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles, sounds`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 房主助手 → 两端 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`surrender`、`left`、`disconnect`。房主助手保留终局，在同一局重连时补发。 |
 
@@ -121,6 +122,8 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
+| `sceneItems.mechCrisis` | `{age}` | 智械危机已生效的草坪秒数，范围为 `[0, 5)`。副本按本帧 `at - age` 还原起点，字段省略时清除倒计时。 |
+| `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
 | `sceneItems.thunder` | `[lane, col, charge][]` | 场上有效电荷，取值为 -2、-1、0、1、2。零代表正负电荷组合，空数组清除全部电荷。 |
 | `sceneItems.turbulence` | `{age, cells: [lane, col][]}` | `age` 为施放后经过的草坪秒数。前 3 秒显示全场风带，前 4 秒在受影响格显示星环。字段省略时撤去特效。 |
 | `sceneItems.modern.rifts` | `{lane, col, left}[]` | 最多 4 条。每条记录独立的行、列（从 0 开始）和剩余秒数。空数组表示全部关闭。 |
@@ -170,6 +173,7 @@ type EntityTuple = [
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
+| `createMechCrisis()` | 仅在遥远未来的植物端观察僵王黄桃眩晕来源。`start()` 开启或刷新，`update()` 跟踪新入场机甲与移动，`end()` 恢复各项倍率和黄桃效果，`close()` 同时解除眩晕来源监听。 |
 | `startTurbulence()` | 返回 `update(windy)` 和 `close()`。前者返回眩晕格坐标，`windy` 为假时释放移速加成并停止纳入新植物。后者撤销本次所有临时效果。 |
 | `zombieType(id, lane)` | 读取当前行中僵尸组件的 `Zombie_Type`，供传送门识别首领。 |
 | `teleportZombie(id, fromLane, lane, col)` | 传送门排除首领后，更新现有僵尸的世界坐标并调用 `judgeInLnC()`。返回 `false` 时尝试通用 `moveToCell`。 |
@@ -218,6 +222,8 @@ type EntityTuple = [
 
 `EFFECTS` 是 `items.js` 内部的 `Map`。复用现有行为时改 CSV 即可，新增行为时按 `handler` 注册以下约定。返回值中的 `ok` 决定是否保留权威扣费。 [道具分派实现](../mod/src/game/items.js)
 
+「腐朽阳光」由房主助手直接处理 `decaySun` 的扣费、生成和到期奖励。僵尸方点击后，助手按 ID 消耗阳光，过期或重复点击返回 `sun-gone`。原生草坪只执行获准的 `detonateSun(id, lane, col)`，逐层应用伤害。
+
 | 回调 | 约定 |
 | --- | --- |
 | `use(items, card, lane, col)` | 原生草坪执行效果，返回或异步返回 `{ok, reason?, visual?, snapshot?, eliminated?}`，可附业务结果。`card` 已合并选项。`items.visual(visual, local = true)` 向助手上报事件并返回带帧号和时间的消息。默认同时在本地播放。原生黑洞已经在植物方播放，调用时传入 `false`，只让副本回放。成功时可用 `snapshot: true` 请求立即下发快照。 |
@@ -227,7 +233,9 @@ type EntityTuple = [
 
 金矿热潮使用 `gold_rush`、`handler = goldRush`、`target = none`。开局 40 秒解锁，消耗 3 点能量。每行生成 `chicken_farmer` 和 `west_bull` 各 1 只，全部失败时退费。施放后第 8 秒每行生成 2 只 `prospector`、1 只 `west_bull_veteran`、1 只 `poncho`。见[西部技能测试](../test/cowboy.test.js)。
 
-海盗炮的 `param` 为目标格数（1–3，默认 3）。发射时先按实体 ID 去重，再按行列分组，记录每格植物的实体、生命周期和阳光总价。格内至少有一株费用有效的非一次性植物才能入选。依次在最高总价、最低总价和两者之间的合格格子中各随机选择一格，名额不足时从剩余格子中随机补齐。僵尸药水、僵尸方和中立实体不参与计价或结算。落地时仅处理仍在原位的原有植物，跳过补种的植物。
+海盗大登陆使用 `pirate_landing`、`handler = pirateLanding`、`target = none`。消耗 2 格火药，无解锁等待和冷却。每行在列索引 8 同时召唤 2 只 `swashbuckler`、1 只 `seagull`、1 只 `cannon` 和 1 只 `pirate_captain`。全部失败时返回 `spawn-failed` 并退费。见[海盗技能测试](../test/pirate.test.js)。
+
+海盗炮开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。`param` 为目标格数（1–3，默认 3）。发射时先按实体 ID 去重，再按行列分组，记录每格植物的实体、生命周期和阳光总价。格内至少有一株费用有效的非一次性植物才能入选。依次在最高总价、最低总价和两者之间的合格格子中各随机选择一格，名额不足时从剩余格子中随机补齐。僵尸药水、僵尸方和中立实体不参与计价或结算。落地时仅处理仍在原位的原有植物，跳过补种的植物。
 
 `item.cells` 在飞行阶段传递锁定位置，在命中阶段只传递实际击杀位置，每格只出现一次。成功后，本地字段 `eliminated` 以 `{id, codename}[]` 返回已确认消灭的全部植物，数量可超过 3 株。原生草坪在落地时标记整格原有植物，跳过炮击触发的普通击杀回调。确认消灭后逐株上报 `plantKilled`，奖励基数 `cost` 固定为 0，房主助手按生命周期去重并统计击杀。
 

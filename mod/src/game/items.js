@@ -9,15 +9,18 @@ import { LANES, LAST_LAWN_COL as BACK_LINE, onLawn } from '../match/economy.js';
 import { ModernSkills } from './modern.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
+import { CRISIS_SECONDS } from './future.js';
+import { DECAY_DAMAGE, decayCell } from '../../../shared/decaySun.js';
 
 export const SANDSTORM_MAX = 3;
 export const SANDSTORM_STEP_MS = 150;
 export const SANDSTORM_TAIL_SECONDS = 0.85;
 export const MAX_FOG_COLUMNS = 5;
+export const PIRATE_LANDING_WAVE = ['swashbuckler', 'swashbuckler', 'seagull', 'cannon', 'pirate_captain'];
 export const GOLD_RUSH_DELAY = 8;
-const FIRST_WAVE = ['chicken_farmer', 'west_bull'];
-const SECOND_WAVE = ['prospector', 'prospector', 'west_bull_veteran', 'poncho'];
-export const GOLD_RUSH_TYPES = [...new Set([...FIRST_WAVE, ...SECOND_WAVE])];
+const GOLD_RUSH_FIRST = ['chicken_farmer', 'west_bull'];
+const GOLD_RUSH_SECOND = ['prospector', 'prospector', 'west_bull_veteran', 'poncho'];
+export const GOLD_RUSH_TYPES = [...new Set([...GOLD_RUSH_FIRST, ...GOLD_RUSH_SECOND])];
 const ALL_LANES = Array.from({ length: LANES }, (_, lane) => lane);
 const RACK_COUNT = 4;
 const CANNON_MAX_TARGETS = 3;
@@ -75,6 +78,8 @@ const EFFECTS = new Map([
     visual: (engine, event) => engine.playThunder?.(event) ?? false,
   }],
   ['turbulence', { use: items => items.turbulence() }],
+  ['mechCrisis', { use: items => items.mechCrisis() }],
+  ['pirateLanding', { use: items => items.summonWave(PIRATE_LANDING_WAVE) }],
   ['goldRush', { use: items => items.goldRush() }],
   ['chiHole', {
     use: items => items.chiHole(),
@@ -161,6 +166,10 @@ export class SceneItems {
     this.recentVisuals = new Map();
     this.cannonImpact = new Set();
     this.handlers = new Set(world?.items?.map(item => item.handler));
+    if (this.handlers.has('mechCrisis')) {
+      try { this.crisis = engine?.createMechCrisis?.(); }
+      catch (e) { this.log('mech crisis init: ' + e.message); }
+    }
     if (this.handlers.has('rift') || this.handlers.has('portal')) this.modern = new ModernSkills(this);
   }
 
@@ -171,6 +180,7 @@ export class SceneItems {
   snapshot() {
     const scene = {};
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
+    if (this.crisisStart != null) scene.mechCrisis = { age: this.now() - this.crisisStart };
     if (this.modern) scene.modern = this.modern.snapshot();
     for (const handler of this.handlers) {
       const state = EFFECTS.get(handler)?.snapshot?.(this.engine);
@@ -190,6 +200,10 @@ export class SceneItems {
   close() {
     this.lifetime.abort();
     this.endWind();
+    this.crisisStart = null;
+    try { this.crisis?.close(); }
+    catch (e) { this.log('mech crisis cleanup: ' + e.message); }
+    this.crisis = null;
     this.modern?.close();
     this.goldRushWaves.length = 0;
     this.storms.clear();
@@ -199,12 +213,57 @@ export class SceneItems {
 
   tick() {
     if (this.wind) this.updateWind();
+    if (this.crisisStart != null) this.updateCrisis();
     this.modern?.tick();
     // Only running lawn time advances these waves, including across a reconnect.
     while (this.goldRushWaves.length && this.goldRushWaves[0] <= this.now() + 1e-8) {
       this.goldRushWaves.shift();
-      this.summonWave(SECOND_WAVE);
+      this.summonWave(GOLD_RUSH_SECOND);
     }
+  }
+
+  // The referee owns the falling suns. Resolve only the approved cell,
+  // using its live layers at click time, even if it was empty at cast time.
+  detonateSun(id, lane, col) {
+    if (!this.handlers.has('decaySun') || !decayCell(lane, col)) return { ok: false, reason: 'no-target' };
+    const seen = new Set();
+    const targets = this.ctx.entities.list({ kind: 'plant', alive: true });
+    for (const plant of targets) {
+      try {
+        if (seen.has(plant.id) || plant.signal?.aborted || !plant.isAlive()) continue;
+        const snap = plant.snapshot();
+        if (snap.laneIndex !== lane || snap.columnIndex !== col || isPotion(snap.codename) ||
+            snap.team === 'zombie' || snap.team === 'neutral') continue;
+        seen.add(plant.id);
+        if (!this.engine.damagePlantLayer?.(plant.id, lane, col, DECAY_DAMAGE)) plant.damage(DECAY_DAMAGE);
+      } catch (e) { this.log(`decay sun ${plant.id}: ${e.message}`); }
+    }
+    this.visual({ handler: 'decaySun', id, lane, col });
+    return { ok: true };
+  }
+
+  mechCrisis() {
+    if (!this.crisis || !this.updateCrisis(true)) return { ok: false, reason: 'unsupported' };
+    this.crisisStart = this.now();
+    return { ok: true, snapshot: true };
+  }
+
+  updateCrisis(cast = false) {
+    try {
+      if (cast) this.crisis.start();
+      else if (this.now() - this.crisisStart + 1e-8 < CRISIS_SECONDS) this.crisis.update();
+      else return this.endCrisis();
+      return true;
+    } catch (e) {
+      this.log('mech crisis: ' + e.message);
+      this.endCrisis();
+    }
+  }
+
+  endCrisis() {
+    this.crisisStart = null;
+    try { this.crisis.end(); }
+    catch (e) { this.log('mech crisis restore: ' + e.message); }
   }
 
   turbulence() {
@@ -233,27 +292,28 @@ export class SceneItems {
     this.wind = null;
   }
 
-  summonWave(types) {
-    return Promise.all(ALL_LANES.flatMap(lane => types.map(type => this.summonGoldRush(type, lane))));
+  async summonWave(types) {
+    const results = await Promise.all(ALL_LANES.flatMap(lane => types.map(type => this.summonInLane(type, lane))));
+    if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
+    // Only refund a completely failed wave. A retry must not duplicate live summons for free.
+    return results.some(Boolean) ? { ok: true } : { ok: false, reason: 'spawn-failed' };
   }
 
   async goldRush() {
     const due = this.now() + GOLD_RUSH_DELAY;
-    const results = await this.summonWave(FIRST_WAVE);
-    if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
-    if (!results.some(Boolean)) return { ok: false, reason: 'spawn-failed' };
+    const result = await this.summonWave(GOLD_RUSH_FIRST);
     // Acknowledge the cast now so another use can have its own second wave.
-    this.goldRushWaves.push(due);
-    return { ok: true };
+    if (result.ok) this.goldRushWaves.push(due);
+    return result;
   }
 
-  async summonGoldRush(type, lane) {
+  async summonInLane(type, lane) {
     if (this.lifetime.signal.aborted) return false;
     try {
       const result = await this.spawnZombie(type, lane, BACK_LINE);
       if (result.ok) return true;
-      this.log(`gold rush ${type} in lane ${lane}: ${result.reason}`);
-    } catch (e) { this.log(`gold rush ${type} in lane ${lane}: ${e.message}`); }
+      this.log(`summon ${type} in lane ${lane}: ${result.reason}`);
+    } catch (e) { this.log(`summon ${type} in lane ${lane}: ${e.message}`); }
     return false;
   }
 

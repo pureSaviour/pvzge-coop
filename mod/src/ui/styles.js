@@ -92,6 +92,7 @@ input { font: inherit; }
 .timer .bar { height: 6px; border-radius: 3px; background: #3d2610; overflow: hidden; }
 .timer .bar i { display: block; height: 100%; background: linear-gradient(90deg, #8bc34a, #ffd54f); }
 .timer .foe { font-size: 12px; color: #e6cfa8; }
+.timer .crisis { margin-top: 4px; font-weight: 900; font-size: 14px; color: #92f5ff; }
 .corner { position: fixed; right: 12px; top: 12px; display: flex; gap: 8px; }
 .corner .btn { padding: 6px 12px; font-size: 13px; }
 .lost { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); padding: 6px 14px; border-radius: 10px; background: rgba(183,28,28,.85); font-size: 14px; }
@@ -118,10 +119,10 @@ input { font: inherit; }
 .zcard .lock { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); font-size: 13px; font-weight: 700; }
 .zcard .key { position: absolute; left: 3px; top: 1px; font-size: 10px; opacity: .7; }
 .layer > .scene-items { position: fixed; bottom: 10px; left: 12px; display: flex; gap: 5px; max-width: calc(100vw - 24px); pointer-events: none; }
-.scene-items .zcard { pointer-events: auto; height: 76px; width: 69px; min-width: 0; border-color: #a96b2d;
+.scene-items .zcard { pointer-events: auto; height: 76px; width: 69px; min-width: 0; padding: 2px; border-color: #a96b2d;
   background: linear-gradient(#693d21e8, #352011ef); box-shadow: 0 2px 5px #0009; }
 .scene-items .zcard.sel { border-color: #ffe082; box-shadow: 0 0 0 2px #ffe082; transform: none; }
-.scene-items .zcard .cs { font-size: 12px; }
+.scene-items .zcard .cs { font-size: 12px; line-height: 1.1; }
 .zcard:disabled { cursor: default; }
 .zcard:disabled .cs { padding: 0 8px; border-radius: 7px; background: #251b33; color: #ffdc6e; }
 .icon-gates, .icon-rift { position: relative; width: 42px; height: 34px; flex: none; }
@@ -160,6 +161,26 @@ input { font: inherit; }
 .storm { position: fixed; pointer-events: none; border-radius: 50%;
   background: radial-gradient(circle, rgba(237, 201, 140, .95) 0%, rgba(214, 170, 100, .75) 45%, rgba(190, 150, 90, 0) 72%);
   filter: blur(2px); }
+.decay-drop { position: fixed; transform: translate(-50%, -50%); pointer-events: none; }
+.decay-drop::before { content: ""; position: absolute; inset: 28% 5%; border-radius: 50%;
+  border: 2px solid #dfff80; background: radial-gradient(ellipse, #efff73a8 8%, #84ee2555 50%, #3da11bd9 78%);
+  box-shadow: 0 0 0 2px #266400bf, 0 0 14px 3px #adff20ab; }
+.decay-ray { position: absolute; left: 24%; bottom: 50%; width: 52%;
+  background: linear-gradient(90deg, transparent, #a7ff2866 27%, #f2ffae8c 50%, #a7ff2866 73%, transparent);
+  clip-path: polygon(22% 0,78% 0,100% 100%,0 100%); }
+.decay-orb { position: absolute; top: 50%; left: 50%; width: 80%; aspect-ratio: 1; border-radius: 50%; padding: 0;
+  background: radial-gradient(circle, #fcff75 25%, #90f429 46%, #207204 51%, transparent 53%);
+  filter: drop-shadow(0 0 6px #bdff31) drop-shadow(0 0 2px #2c7c0d); }
+.decay-orb.with-art { background: transparent; }
+.decay-orb canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+button.decay-orb:enabled { pointer-events: auto; touch-action: none; }
+button.decay-orb:enabled:is(:hover,:focus-visible) { filter: brightness(1.2) drop-shadow(0 0 7px #ffff9b); }
+.decay-drop:has(button:hover)::before { border-color: white; box-shadow: 0 0 4px 3px #eaff64, 0 0 16px 5px #5ff100; }
+.decay-burst { position: fixed; pointer-events: none; border-radius: 22%;
+  background: radial-gradient(ellipse, #fffed4 15%, #d8ff3a 36%, #58db06ca 57%, transparent 70%);
+  box-shadow: inset 0 0 10px 3px #d6ff55; }
+.decay-reward { position: fixed; display: grid; place-items: center; pointer-events: none; white-space: nowrap;
+  font-size: clamp(13px, 1.4vw, 24px); font-weight: 900; color: #ebff81; text-shadow: 0 2px 2px #164206, 0 0 5px #164206; }
 .cannon-impact { position: fixed; pointer-events: none; border-radius: 50%;
   background: radial-gradient(circle, #fff7d2 8%, #ffd358 28%, #f17b2c 47%, #694331b8 57%, transparent 71%); }
 .cannon-target { position: fixed; pointer-events: none; background:
