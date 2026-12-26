@@ -259,7 +259,7 @@ test('Future peers share the mech boost and remaining green suns across a reconn
   await until(() => mirror.running && host.match.lawn.ready, 'Future begin');
   const [card, sun] = tables.world('future').items;
   assert.equal((await guest.match.place(card, null, null)).ok, true);
-  await until(() => { guest.game.tick(.1); return mirror.crisisStart != null; }, 'crisis countdown');
+  await until(() => { guest.game.tick(.1); return mirror.crisisUntil != null; }, 'crisis countdown');
   assert.equal(active, true);
   assert.ok((await guest.match.place(sun, null, null)).ok);
   await until(() => {
@@ -274,21 +274,24 @@ test('Future peers share the mech boost and remaining green suns across a reconn
   assert.ok((await guest.match.detonateSun(id)).ok);
   assert.equal(target.getHealth().current, 800);
   host.game.tick(3.25);
+  assert.ok((await guest.match.place(card, null, null)).ok);
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'Future baseline');
-  assert.ok(Math.abs(mirror.playTime - mirror.crisisStart - 3.25) < 1e-8);
+  assert.ok(Math.abs(mirror.crisisUntil - mirror.playTime - 6.75) < 1e-8);
   assert.equal(casts, 1);
   assert.equal(mirror.decaySuns.size, 3);
   assert.ok(!mirror.decaySuns.has(id));
   assert.equal(target.getHealth().current, 800);
   host.game.tick(1.75);
+  assert.equal(active, true);
+  host.game.tick(5);
   host.game.interval();
-  await until(() => { guest.game.tick(.1); return mirror.crisisStart == null; }, 'boost expiry');
+  await until(() => { guest.game.tick(.1); return mirror.crisisUntil == null; }, 'boost expiry');
   assert.equal(active, false);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Future verdict');
-  assert.equal(host.match.state.result.stats.itemsUsed, 2);
+  assert.equal(host.match.state.result.stats.itemsUsed, 3);
 });
 
 test('Wild West peers keep tumbleweed health and contact history through a reconnect', async t => {
@@ -508,6 +511,55 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Sky City verdict');
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
+});
+
+test('Lost City zombie host pays for one storm on the guest lawn and can keep placing zombies', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('lostcity');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.swapSides();
+  await until(() => guest.session.mySide === 'plant', 'side swap');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('lostcity');
+  host.session.confirmWorld();
+  await until(() => guest.match.lawn && host.match.replica, 'Lost City levels');
+  const effects = [];
+  for (const { match } of [host, guest]) {
+    match.engine.blackoutLawn = () => {
+      effects.push(match.state.side + ':dark');
+      return () => effects.push(match.state.side + ':light');
+    };
+    match.engine.playThunderSound = () => effects.push(match.state.side + ':sound');
+  }
+  guest.game.setState({ running: true });
+  await until(() => host.match.replica.running && guest.match.lawn.ready, 'Lost City begin');
+  const { items: [card], zombies: [zombie] } = tables.world('lostcity');
+  assert.equal((await host.match.place(card)).reason, 'energy');
+  guest.game.kill(guest.game.add('plant', 'wallnut', 2, 1).id);
+  guest.game.interval();
+  await until(() => host.match.state.econ.energy === 2, 'energy from a kill');
+  host.match.useItem(card);
+  await until(() => host.match.state.econ.energy === 0, 'storm paid');
+  assert.deepEqual(effects, ['plant:dark']);
+  assert.equal((await host.match.place(zombie, 2, 8)).ok, true);
+  await until(() => { host.game.tick(.2); return host.game.find('zombie').length === 1; }, 'spawn in darkness');
+  for (let i = 0; i < 6; i++) {
+    guest.game.tick(1);
+    guest.game.interval();
+  }
+  assert.deepEqual(effects, [
+    'plant:dark', 'plant:light', 'plant:sound',
+    'plant:dark', 'plant:light', 'plant:sound',
+    'plant:dark', 'plant:light', // Normal daylight returns without another flash.
+  ]);
+  host.match.surrender();
+  await until(() => host.match.state.resultConfirmed, 'Lost City verdict');
+  assert.equal(host.match.state.result.stats.itemsUsed, 1);
 });
 
 test('Kongfu helper peers share four racks, a plant throw, pickup and a single hole', async t => {

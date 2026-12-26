@@ -51,6 +51,7 @@
 </main>
 <script type="module">
 import { drawOctopusParty } from '/mod/src/ui/octopusOverlay.js';
+import { FIRST_WATER_COL } from '/mod/src/game/beach.js';
 import { BIND_SECONDS, LOB_SECONDS, THROW_GAP, POP_SECONDS, OCTOPUS_HP } from '/mod/src/game/octopus.js';
 const $ = s => document.querySelector(s);
 const sea = $('#sea'), ctx = sea.getContext('2d'), fx = $('#fx').getContext('2d'), icon = $('img');
@@ -76,19 +77,20 @@ function oval(x,y,w,h,fill,stroke,angle = 0) {
 }
 // Render the static sand and shallows once. The game uses its native lawn.
 const terrain = document.createElement('canvas');
+const shore = 70 + FIRST_WATER_COL * 100;
 terrain.width = sea.width; terrain.height = sea.height;
 function coast() {
   ctx.scale(1.5,1.5);
-  const seaColor = ctx.createLinearGradient(370,0,980,250);
+  const seaColor = ctx.createLinearGradient(shore-50,0,980,250);
   seaColor.addColorStop(0,'#99ebca'); seaColor.addColorStop(.4,'#2fc6c3'); seaColor.addColorStop(1,'#127db2');
   ctx.fillStyle = seaColor; ctx.fillRect(0,0,1040,620);
-  for (let i=0;i<170;i++) oval(435 + i*157%631, i*97%620, 4+i%19, 1+i%3*.4, '#deffff34');
-  for (const [offset,color] of [[35,'#bffde98a'],[10,'#ecffef'],[0,'#efd18a'],[-14,'#ffdf9a']]) {
+  for (let i=0;i<220;i++) oval(shore + i*157%(1040-shore), i*97%620, 4+i%19, 1+i%3*.4, '#deffff34');
+  for (const [offset,color] of [[17,'#bffde98a'],[5,'#ecffef'],[0,'#efd18a'],[-10,'#ffdf9a']]) {
     ctx.beginPath(); ctx.moveTo(0,0);
-    for (let y=0;y<630;y+=3) ctx.lineTo(443+offset+Math.sin(y*.038)*13+Math.cos(y*.015)*18+Math.sin(y*.095)*5,y);
+    for (let y=0;y<630;y+=3) ctx.lineTo(shore+offset+Math.sin(y*.038)*7+Math.cos(y*.015)*6+Math.sin(y*.095)*3,y);
     ctx.lineTo(0,630); ctx.fillStyle=color; ctx.fill();
   }
-  for (let i=0;i<340;i++) oval(i*87%415, i*57%620, 1+i%3,1+i%2, i%3 ? '#bf7c373b':'#fff9c490');
+  for (let i=0;i<130;i++) oval(i*87%(shore-20), i*57%620, 1+i%3,1+i%2, i%3 ? '#bf7c373b':'#fff9c490');
   for(let i=0;i<45;i++) {
     const x = 70 + i%9*100, y = 90 + Math.floor(i/9)*100;
     ctx.fillStyle = i%2 ? '#fffde729':'#1732460e'; ctx.fillRect(x,y,100,100);
@@ -99,7 +101,7 @@ function coast() {
 function plant(x,y,i) {
   ctx.save(); ctx.translate(x,y);
   oval(0,29,35,10,'#25433744');
-  if (x>440) oval(0,21,40,14,'#8fc73b','#24785a');
+  if (x>shore) oval(0,21,40,14,'#8fc73b','#24785a');
   for (const side of [-1,1]) {
     oval(side*13,17,24,10,'#67ad39','#356432',-side*.55);
     oval(side*13,14,17,4,'#b6e453',null,-side*.55);

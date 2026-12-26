@@ -6,6 +6,10 @@ const CLIP_ID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const EFFECT_NAME = /^(?:Plant_[A-Za-z0-9_]+|Zombie_[A-Za-z0-9_]+Hit\d*)$/;
 const PRODUCE_FRAME = /^produce(?:food|sound|\d+)?$/i;
 
+export function playThunderSound() {
+  native('SoundRescourses')?.sounds?.playSkyThunderSound?.();
+}
+
 function isValidSoundKey(key) {
   return typeof key === 'string' && key.length <= 96 && (CLIP_ID.test(key) || EFFECT_NAME.test(key));
 }

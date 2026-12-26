@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.11**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.15**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -61,7 +61,7 @@
 | `moved` | 房主助手 → 两端 | `ents: EntityTuple[]`，在事件时间应用不连续位移，目前用于沙尘暴逐格移动。 |
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower' \| 'chiHole' \| 'throwAway' \| 'tsunami'`、攻击者生命 ID `source`、`position: [lane, boardX]`。海啸传被冲走单位的位置。海啸、黑洞和武器架不需要攻击者 ID。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
-| `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，电闪雷鸣 `{handler: 'thunder', cells, sign}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。落雷按 `cells` 中的 `[lane, col]` 顺序回放，`sign` 为 `1` 或 `-1`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
+| `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，天空之城电闪雷鸣 `{handler: 'thunder', cells, sign}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。落雷按 `cells` 中的 `[lane, col]` 顺序回放，`sign` 为 `1` 或 `-1`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
 | `item`（腐朽阳光） | 房主助手 → 对应阵营 | `{handler: "decaySun", id, lane, col}` 让双方播放单格闪光。触地奖励另带 `phase: "land"`，仅发给僵尸方显示「+50 脑子」。 |
 | `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles, sounds`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 房主助手 → 两端 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`surrender`、`left`、`disconnect`。房主助手保留终局，在同一局重连时补发。 |
@@ -96,6 +96,7 @@ type EntityTuple = [
   animation?: AnimationFrame | null, ignited?: boolean | null,
   haveImp?: boolean | null, potions?: PotionsFrame | null, knightHp?: number | null,
   elevation?: number | null, facing?: -1 | 1 | null,
+  crisisHp?: true,
 ];
 ```
 
@@ -103,6 +104,7 @@ type EntityTuple = [
 - `x` 是实体快照报告的 X 坐标，`hp` 为本体加防具的总当前血量，两者保留 1 位小数，缺失用 `null`。`boardX` 为连续草坪坐标，从同行首格中心算起，以格宽为 1，最多 3 位小数。副本优先使用 `boardX`，旧帧可回退到 `col`。
 - 前七项固定。存在有限的 `boardX` 才会附 `boardX, pose`。有附加动画或状态时依序附加后续项，其中缺位使用 `null`，避免移位。`animation.progress` 为采样时的归一化进度（`0–1`），供副本起播和校正同一动作的进度。副本根据 `instanceId` 区分同名动作的连续实例。`ignited` 表示火把点燃，`haveImp` 表示巨人仍持有小鬼，`potions` 为药水等级与隐形标志。
 - `knightHp` 是黑暗时代骑士头盔或功夫世界武器架头盔的剩余耐久。正数表示已装备，零表示没有头盔。旧版本或简化机器人可以省略该字段。僵尸方根据拾取能力选择原生护甲预制体，再校正身体生命值。
+- `crisisHp` 为 `true` 时，该单位享受智械危机的血量加成。副本在校正血量前同步本体、护甲上限和僵王的阶段血量阈值。后续帧省略时按比例还原。
 - 功夫世界的武器架以 `tomb` 传输，类型为 `kongfu_rack_torch`、`kongfu_rack_bomb`、`kongfu_rack_flag`、`kongfu_rack_hammer` 或 `kongfu_rack_helmet`。可顶飞植物的格子也参与抽取，不足四个可用格时返回 `rack-space`。原生黑洞移动植物时，`col` 表示目标列，`boardX` 表示移动过程中的实际横坐标。
 - 巨浪沙滩的章鱼以 `tomb` 传输，类型为 `planttarget_squid`。植物端从原生格子补齐实体，镜像端以格子和实体 ID 匹配。仅技能生成的章鱼在捆绑 20 秒后自动解除。
 - 武器架落地或植物撞架时，`removed.effect` 为 `throwAway`，`direction` 为 `-1` 表示向左，`1` 表示向右。旧消息省略方向时按原生默认向左播放。第 9 列的武器架同样会阻挡向右移动的植物。
@@ -124,7 +126,7 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
-| `sceneItems.mechCrisis` | `{age}` | 智械危机已生效的草坪秒数，范围为 `[0, 5)`。副本按本帧 `at - age` 还原起点，字段省略时清除倒计时。 |
+| `sceneItems.mechCrisis` | `{left}` | 智械危机剩余的草坪秒数，每次施放追加 5 秒。副本按本帧 `at + left` 还原结束时间，省略时清除倒计时。兼容旧版的 `{age}` 单次施放计时。 |
 | `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
 | `sceneItems.tsunami` | `{age, hits: [time, lane, boardX, kind][]}[]` | 每次施放单独计时。`age` 是施放后经过的草坪秒数，`time` 是命中时的 `age`，`kind` 为 `plant` 或 `zombie`。前 2.5 秒扫过五行，击杀特效保留 1 秒。字段省略时清除。 |
 | `sceneItems.octopusParty` | `[lane, col, slot, age, boundAge, endAge][]` | 四只章鱼的 `slot` 从 0 到 3，每隔 0.14 秒抛出一只，飞行 0.84 秒。`col=9` 表示落回海里。三个时间分别从施放、成功捆绑和消失算起，单位为草坪秒。尚未发生的事件填 `null`。消失特效持续 0.55 秒，字段省略时清除。 |
@@ -174,14 +176,16 @@ type EntityTuple = [
 | `gridRects()`、`screenToCell(x, y, rects?)` | 用 `Square.getSquareWorldPosition` 和草坪相机计算可点格子，返回 `{laneIndex, columnIndex}` 或 `null`。 |
 | `spawnZombieAt(type, lane, col, entrance = 'appear')` | 默认使用 `appear` 在指定格生成。`rift` 额外调用 `playTeleportSpawn`。`fromlane` 使用原生行入口，调用 `judgeInLnC()` 刷新实际所在格。缺少行入口时按传入的备用列生成。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
 | `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
+| `blackoutLawn()`、`playThunderSound()` | 失落之城仅在植物端遮黑草坪。直接渲染时将黑幕放在原生界面下方，使用渲染纹理时同时调黑 `LawnRTSprite` 和 `CharacterRTSprite`。成功时返回清理函数。无法挂载黑幕或两层纹理无法同时调黑时返回 `undefined`，由 DOM 遮挡 5 行 9 列的草坪。暂停时保留当前帧。雷声调用本机音效接口。 |
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
-| `createMechCrisis()` | 仅在遥远未来的植物端观察僵王黄桃眩晕来源。`start()` 开启或刷新，`update()` 跟踪新入场机甲与移动，`end()` 恢复各项倍率和黄桃效果，`close()` 同时解除眩晕来源监听。 |
+| `createMechCrisis()` | 仅在遥远未来的植物端观察僵王黄桃眩晕来源。`start()` 开启强化，重复施放由场景道具延长计时。`update()` 跟踪机械单位、血量和移动。`boosted(z)` 返回原生僵尸实例 `z` 当前是否已获得血量加成。`end()` 按比例还原血量并撤销加成，`close()` 同时解除眩晕来源监听。 |
 | `startTurbulence()` | 返回 `update(windy)` 和 `close()`。前者返回眩晕格坐标，`windy` 为假时释放移速加成并停止纳入新植物。后者撤销本次所有临时效果。 |
 | `zombieType(id, lane)` | 读取当前行中僵尸组件的 `Zombie_Type`，供传送门识别首领。 |
 | `teleportZombie(id, fromLane, lane, col)` | 传送门排除首领后，更新现有僵尸的世界坐标并调用 `judgeInLnC()`。返回 `false` 时尝试通用 `moveToCell`。 |
-| `zombieFrame(id, lane, x)`、`trackReplicaZombie(id, lane)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)`、`close(message?)`。 |
+| `zombieFrame(id, lane, x, crisis)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。可选参数 `crisis` 是 `createMechCrisis()` 返回的句柄，用 `crisis.boosted(z)` 采样 `crisisHp`。未传句柄时该字段为 `undefined`。 |
+| `trackReplicaZombie(id, lane)` | 副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)` 和 `close(message?)`。校正血量前调用 `syncCrisisHealth(active)`，根据 `crisisHp` 同步或撤销本体、护甲和僵王阶段阈值的加成。返回 `true` 时须重新读取实体快照。 |
 | `watchZombieDeath(id, lane, fn)` | 在单个原生实例上观察 `playDie`，仅同步位置、布尔或数字参数以及可读的动作，退场后恢复方法。 |
 | `watchPlantDefeats(fn, needsSnapshot?)`、`playPlantDefeat(id, effect, sourceId?, direction?)` | 监听烧灼、砸击、黑洞吞噬和武器架弹飞。通过 `normalThrowAway` 捕获白萝卜等覆写 `throwAway` 的植物，只上报武器架触发的弹飞。该接口返回取消监听的函数。回调为 `fn(id, effect, sourceId, position, before, direction?)`。若首次采样前植物就被击杀，`needsSnapshot(id)` 可请求保留死亡前的快照。副本按 `direction` 回放 `Plant.throwAway`。吞噬使用 `effect: 'chiHole'`，副本调用 `absorbChiPlant` 回放 `Plant.absorbedByChiHole`。 |
 | `watchRackCollisions()` | 仅在功夫世界植物方安装对 `footballmech.pushPlantLeft` 和 `pushPlantRight` 的拦截。气功和其他左右推拉遇到生效中的武器架时，沿移动方向弹飞该格植物。返回的清理函数在对局结束时恢复两个原生方法。 |
@@ -241,6 +245,8 @@ type EntityTuple = [
 | `visual(engine, payload, textures, elapsed)` | 播放一次视觉效果。`elapsed` 可选，返回自事件开始经过的对局秒数。返回布尔值或其 Promise，`true` 表示已处理，`false` 交给 HUD。原生效果已经发生时只在副本回放。 |
 | `snapshot(engine)` | 每份快照采样可持续状态，写到 `sceneItems[handler]`。返回 `undefined` 时省略此字段。 |
 | `sync(engine, state)` | 副本应用该处理器的快照状态。应能重复应用同一份数据，并处理空集合等清除信号。 |
+
+失落之城的「电闪雷鸣」使用 `night_storm`、`handler = nightStorm`、`target = none`，消耗 2 点能量。仅植物方保留施放时间。照明时段为 [2, 3) 秒和 [4, 5) 秒，满 6 秒恢复白昼。再次施放会重新计时，重发同一指令沿用原结果。天空之城的同名技能独立使用 `thunder`。见[失落之城测试](../test/lostCity.test.js)。
 
 金矿热潮使用 `gold_rush`、`handler = goldRush`、`target = none`。开局 40 秒解锁，消耗 3 点能量。每行生成 `chicken_farmer` 和 `west_bull` 各 1 只，全部失败时退费。施放后第 8 秒每行生成 2 只 `prospector`、1 只 `west_bull_veteran`、1 只 `poncho`。见[西部技能测试](../test/cowboy.test.js)。
 

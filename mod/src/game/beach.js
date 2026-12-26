@@ -1,7 +1,7 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../match/economy.js';
 
-// GE counts StartingWaveLocation from the zombie side of the board.
-export const BEACH_TIDE_COLUMNS = 5;
+// GE counts StartingWaveLocation from the zombie side. Only column 0 is dry.
+export const BEACH_TIDE_COLUMNS = 8;
 export const FIRST_WATER_COL = LAST_LAWN_COL + 1 - BEACH_TIDE_COLUMNS;
 
 // Board coordinates are tile centres, from 0 to 8. Start and end beyond

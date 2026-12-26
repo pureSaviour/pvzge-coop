@@ -9,7 +9,7 @@ import { readWindFrame } from './sky.js';
 import { readTsunamis } from './beach.js';
 import { OCTOPUS_TYPE, readOctopusParty } from './octopus.js';
 import { readTumbleweeds } from './desert.js';
-import { readCrisisStart } from './future.js';
+import { readCrisisEnd } from './future.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
 import { RACK_TYPES } from './kongfu.js';
 
@@ -109,7 +109,7 @@ export class Replica {
     this.loadingPads?.clear();
     this.octopusShots = [];
     this.tumbleweeds = [];
-    this.crisisStart = null;
+    this.crisisUntil = null;
     this.decaySuns?.clear();
     try { this.charges?.close(); } catch (e) { this.log('sky charge cleanup: ' + e.message); }
     this.charges = null;
@@ -315,7 +315,16 @@ export class Replica {
     if (entry.kind === 'plant') this.guardPlant(entry);
     let snap;
     try { snap = handle.snapshot(); } catch { return; }
-    if (e.kind === 'zombie') this.setMotionTarget(entry, e, snap);
+    if (e.kind === 'zombie') {
+      this.setMotionTarget(entry, e, snap);
+      // Change the local cap before correcting HP. Otherwise healing is capped
+      // at normal health and expiry looks like a new hit against the armor.
+      if (this.hasCrisis) {
+        try {
+          if (entry.motion?.syncCrisisHealth?.(e.crisisHp)) snap = handle.snapshot();
+        } catch (error) { this.log('mirror crisis health: ' + error.message); return; }
+      }
+    }
     if (e.kind === 'plant' && this.hasChiHole) {
       try { this.engine?.moveChiPlant?.(handle.id, e); }
       catch (error) { this.log('chi hole movement: ' + error.message); }
@@ -471,7 +480,7 @@ export class Replica {
     if (this.hasTsunami) this.tsunamis = readTsunamis(msg.sceneItems?.tsunami, msg.at);
     if (this.hasOctopusParty) this.octopusShots = readOctopusParty(msg.sceneItems?.octopusParty, msg.at);
     if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
-    if (this.hasCrisis) this.crisisStart = readCrisisStart(msg.sceneItems?.mechCrisis, msg.at);
+    if (this.hasCrisis) this.crisisUntil = readCrisisEnd(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasThunder) {
       const charges = msg.sceneItems?.thunder;
       if (Array.isArray(charges) && (charges.length || this.charges)) {

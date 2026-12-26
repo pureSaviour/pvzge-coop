@@ -14,9 +14,9 @@
   small { color:#9de9eb; letter-spacing:.08em }
   output { margin-left:auto; color:#ffe266; font-variant-numeric:tabular-nums }
   section { position:relative; overflow:hidden; border-radius:24px;
-    background:linear-gradient(90deg,#e0b269,#ffe0a1 42%,#fff6d6 45%,#a3f5e0 45.4%,#40cccb 51%,#137dbc 95%) }
+    background:linear-gradient(90deg,#e0b269,#ffe0a1 calc(var(--shore) - 3%),#fff6d6 var(--shore),#a3f5e0 calc(var(--shore) + .4%),#40cccb 33%,#137dbc 95%) }
   aside { position:absolute; inset:0 6.731% auto; height:14.516%; display:grid;
-    grid-template-columns:4fr 5fr; place-items:center; font-size:clamp(9px,1.6vw,16px) }
+    grid-template-columns:minmax(0,1fr) 8fr; place-items:center; font-size:clamp(9px,1.6vw,16px) }
   aside b { border-radius:20px; padding:.4em 1em; background:#694417; color:#fff3c6 }
   aside b + b { background:#074c70; color:#c4fffc }
   #board { display:grid; position:absolute; inset:14.516% 6.731% 4.839%; grid-template:repeat(5,1fr)/repeat(9,1fr) }
@@ -43,7 +43,7 @@
     <output></output>
   </header>
   <section>
-    <aside><b>沙滩 · 第 1–4 列</b><b>水域 · 第 5–9 列</b></aside>
+    <aside><b>沙滩</b><b>水域 · 第 2–9 列</b></aside>
     <div id="board"></div>
     <canvas width="1560" height="930"></canvas>
   </section>
@@ -52,20 +52,23 @@
     <input type="range" min="0" step=".01" value="0" aria-label="调整播放时间">
     <label><input id="slow" type="checkbox"> 慢放</label>
   </footer>
-  <p>绿色代表植物，紫色代表僵尸。白边标出本次幸存的单位。岸上不能铺莲叶，岸上和莲叶上的普通植物每株有 10% 概率被冲走。</p>
+  <p>第 1 列是沙滩，可直接种普通植物。第 2–9 列是水域，种普通植物前需要铺莲叶。沙滩和莲叶上的普通植物每株有 10% 概率被冲走。</p>
+  <p>绿色代表植物，紫色代表僵尸。白边标出本次幸存的单位。</p>
   <p id="result"></p>
 </main>
 <script type="module">
 import { drawTsunamis } from '/mod/src/ui/tsunamiOverlay.js';
-import { Tsunami, TSUNAMI_SECONDS, SWEEP_SECONDS } from '/mod/src/game/beach.js';
+import { FIRST_WATER_COL, Tsunami, TSUNAMI_SECONDS, SWEEP_SECONDS } from '/mod/src/game/beach.js';
 const find = selector => document.querySelector(selector);
+find('section').style.setProperty('--shore', (70 + FIRST_WATER_COL * 100) / 1040 * 100 + '%');
 const ctx = find('canvas').getContext('2d');
 const slider = find('[type=range]'), toggle = find('#toggle');
 slider.max = TSUNAMI_SECONDS;
 const cells = Array.from({length:45}, () => find('#board').appendChild(document.createElement('div')));
 const hits = [], targets = [];
-function place(lane, col, label, codename, pad = false) {
+function place(lane, col, label, codename) {
   const kind = codename.startsWith('beach') || codename.startsWith('zomboss') ? 'zombie' : 'plant';
+  const pad = col >= FIRST_WATER_COL && ['peashooter','wallnut','sunflower'].includes(codename);
   const tag = document.createElement('span');
   tag.textContent = label;
   tag.className = kind;
@@ -79,23 +82,23 @@ function place(lane, col, label, codename, pad = false) {
 }
 place(0, 1, '向日葵', 'sunflower');
 place(0, 3, '鳄梨', 'guacodile');
-place(0, 4, '坚果', 'wallnut', true);
+place(0, 4, '坚果', 'wallnut');
 place(0, 6, '铁桶', 'beach_armor2');
 place(0, 8, '浮潜', 'beach_snorkel');
 place(1, 0, '豌豆', 'peashooter');
 place(1, 2, '坚果', 'wallnut');
-place(1, 5, '豌豆', 'peashooter', true);
+place(1, 5, '豌豆', 'peashooter');
 place(1, 7, '巨人', 'beach_gargantuar');
 place(2, 1, '坚果', 'wallnut');
 place(2, 4, '路障', 'beach_armor1');
 place(2, 6, '冲浪', 'beach_surfer');
 place(3, 0, '向日葵', 'sunflower');
 place(3, 3, '高坚果', 'tallnut');
-place(3, 5, '向日葵', 'sunflower', true);
+place(3, 5, '向日葵', 'sunflower');
 place(3, 8, '僵王', 'zombossmech_beach');
 place(4, 2, '豌豆', 'peashooter');
 place(4, 4, '缠绕水草', 'tanglekelp');
-place(4, 5, '坚果', 'wallnut', true);
+place(4, 5, '坚果', 'wallnut');
 place(4, 6, '小鬼', 'beach_imp');
 place(4, 8, '飞机头', 'beach');
 // Run the actual skill once, then scrub the recorded decisions without rerolling.

@@ -11,11 +11,68 @@ const mechanicalTypes = new Set(['future_protector', 'future_protector_veteran',
   'future_imp', 'mech_cone', 'football_mech', 'disco_mech', 'future_gargantuar', 'zombossmech_future']);
 export const isMechanicalType = type => mechanicalTypes.has(type);
 
-export function readCrisisStart(frame, at) {
-  if (Number.isFinite(at) && Number.isFinite(frame?.age) && frame.age >= 0 && frame.age < CRISIS_SECONDS) {
-    return at - frame.age;
+export function readCrisisEnd(frame, at) {
+  if (!frame || !Number.isFinite(at)) return null;
+  // Earlier protocol 7 lawns only reported the age of a single cast.
+  const left = frame.left ?? (Number.isFinite(frame.age) && frame.age >= 0 ? CRISIS_SECONDS - frame.age : 0);
+  return Number.isFinite(left) && left > 0 && Number.isFinite(at + left) ? at + left : null;
+}
+
+// GE reads the HP cap from a prototype getter backed by shared properties.
+// Shadow it only on the affected body/armor. Zomboss also compares absolute
+// HP thresholds to decide when to switch stages and draw the boss bar.
+export class CrisisHealth {
+  active = new Map();
+
+  boosted(unit) {
+    return this.active.has(unit);
   }
-  return null;
+
+  add(part) {
+    if (this.active.has(part) || !Number.isFinite(part?.health) || part.health <= 0 ||
+        !Number.isFinite(part.toughness) || part.toughness <= 0) return;
+    const own = Object.getOwnPropertyDescriptor(part, 'toughness');
+    const stages = part.hitPointHealths;
+    const scaled = Array.isArray(stages) ? stages.map(hp => hp * CRISIS_FACTOR) : null;
+    Object.defineProperty(part, 'toughness', { configurable: true, value: part.toughness * CRISIS_FACTOR });
+    this.active.set(part, { own, stages, scaled });
+    part.health *= CRISIS_FACTOR;
+    if (scaled) part.hitPointHealths = scaled;
+  }
+
+  remove(part) {
+    const state = this.active.get(part);
+    if (!state) return;
+    this.active.delete(part);
+    if (state.own) Object.defineProperty(part, 'toughness', state.own);
+    else delete part.toughness;
+    if (state.scaled && part.hitPointHealths === state.scaled) part.hitPointHealths = state.stages;
+    // Preserve damage and healing during the buff. Never restore a saved HP value.
+    if (part.health > 0) part.health = Math.min(part.toughness, part.health / CRISIS_FACTOR);
+  }
+
+  removeUnit(unit) {
+    if (!this.boosted(unit)) return;
+    this.remove(unit);
+    for (const armor of unit.armors ?? []) this.remove(armor);
+  }
+
+  sync(units) {
+    const before = this.active.size;
+    const parts = new Set();
+    for (const z of units) {
+      parts.add(z);
+      for (const armor of z.armors ?? []) parts.add(armor);
+    }
+    for (const part of this.active.keys()) if (!parts.has(part)) this.remove(part);
+    const retained = this.active.size;
+    for (const part of parts) this.add(part);
+    return retained !== before || this.active.size !== retained;
+  }
+
+  clear() {
+    for (const part of this.active.keys()) this.remove(part);
+  }
 }
 
 // Native special attacks read damage directly from their own props. Give the
@@ -50,6 +107,7 @@ export function createMechCrisis(Zombie) {
   const pool = globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool;
   const moveBoss = mechMovement(Boss, pool, CRISIS_FACTOR, ['moveTween', 'jumpHeightTween']);
   if (!Zombie || !Mech || !Imp || !moveBoss) return;
+  const health = new CrisisHealth();
   const eligible = z => !z.dead && !z.hypnotized && (z instanceof Mech || z instanceof Imp || z instanceof Boss ||
     ((z.master instanceof Mech || z.Zombie_Type === 'future_protector_shield') && !z.master?.hypnotized));
 
@@ -74,6 +132,11 @@ export function createMechCrisis(Zombie) {
       function required(proto, key, wrap) {
         if (!patch(proto, key, wrap)) throw new Error('missing native ' + key);
       }
+      // Components can leave and re-enter the pool between two clock ticks.
+      patch(Zombie.prototype, 'characterOnDisable', disable => function (...args) {
+        health.removeUnit(this);
+        return disable.apply(this, args);
+      });
       // GE uses this clock for walking, bite intervals, attack animations and
       // ability timers. The attack power multiplier below is independent.
       required(Zombie.prototype, 'shouldSpeedScale', speed => function (...args) {
@@ -115,8 +178,10 @@ export function createMechCrisis(Zombie) {
   let restore;
   function update() {
     if (!pool.cm) throw new Error('zombie pool unavailable');
+    const units = [];
     for (const z of pool.pool()) {
       if (!eligible(z)) continue;
+      units.push(z);
       if (z.empCD > 0) {
         z.empCD = 0;
         z.body.playAnimation('StunEnd', Infinity);
@@ -126,15 +191,20 @@ export function createMechCrisis(Zombie) {
         z.stunEnd();
       }
     }
+    health.sync(units);
     moveBoss(true);
   }
   function end() {
     const undo = restore;
     restore = null;
     try { undo?.(); }
-    finally { moveBoss(false); }
+    finally {
+      health.clear();
+      moveBoss(false);
+    }
   }
   return {
+    boosted: z => health.boosted(z),
     start() {
       restore ??= boost();
       update();

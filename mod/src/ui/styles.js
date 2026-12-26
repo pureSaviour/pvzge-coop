@@ -92,7 +92,9 @@ input { font: inherit; }
 .timer .bar { height: 6px; border-radius: 3px; background: #3d2610; overflow: hidden; }
 .timer .bar i { display: block; height: 100%; background: linear-gradient(90deg, #8bc34a, #ffd54f); }
 .timer .foe { font-size: 12px; color: #e6cfa8; }
-.timer .crisis { margin-top: 4px; font-weight: 900; font-size: 14px; color: #92f5ff; }
+.timer .crisis { margin-top: 4px; padding: 2px 6px; background: #093743; border-radius: 6px;
+  font-size: 15px; font-weight: 900; font-variant-numeric: tabular-nums; color: #92f5ff; }
+.timer:has(.crisis) ~ .bot-lawn { top: 108px; }
 .corner { position: fixed; right: 12px; top: 12px; display: flex; gap: 8px; }
 .corner .btn { padding: 6px 12px; font-size: 13px; }
 .lost { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); padding: 6px 14px; border-radius: 10px; background: rgba(183,28,28,.85); font-size: 14px; }
@@ -123,6 +125,10 @@ input { font: inherit; }
   background: linear-gradient(#693d21e8, #352011ef); box-shadow: 0 2px 5px #0009; }
 .scene-items .zcard.sel { border-color: #ffe082; box-shadow: 0 0 0 2px #ffe082; transform: none; }
 .scene-items .zcard .cs { font-size: 12px; line-height: 1.1; }
+.zcard.item:has(.crisis-time) { border-color: #92f5ff; box-shadow: 0 0 6px #00c5df; }
+.zcard .crisis-time { position: absolute; top: 1px; right: 1px; padding: 1px 4px; pointer-events: none;
+  background: #063245; color: #b4fcff; border: 1px solid #67e9ff; border-radius: 6px;
+  font-size: 13px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .zcard:disabled { cursor: default; }
 .zcard:disabled .cs { padding: 0 8px; border-radius: 7px; background: #251b33; color: #ffdc6e; }
 .icon-gates, .icon-rift { position: relative; width: 42px; height: 34px; flex: none; }

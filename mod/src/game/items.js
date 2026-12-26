@@ -14,6 +14,7 @@ import { DesertTravel } from './desert.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
+import { NightStorm } from './lostCity.js';
 import { DECAY_DAMAGE, decayCell } from '../../../shared/decaySun.js';
 
 export const SANDSTORM_MAX = 3;
@@ -80,6 +81,7 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['nightStorm', { use: items => items.startNightStorm() }],
   ['tsunami', { use: items => items.tsunami() }],
   ['octopusParty', { use: items => items.octopusParty.cast() }],
   ['thunder', {
@@ -197,7 +199,7 @@ export class SceneItems {
     if (this.octopusParty?.shots.length) scene.octopusParty = this.octopusParty.snapshot();
     if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
-    if (this.crisisStart != null) scene.mechCrisis = { age: this.now() - this.crisisStart };
+    if (this.crisisUntil != null) scene.mechCrisis = { left: this.crisisUntil - this.now() };
     if (this.modern) scene.modern = this.modern.snapshot();
     for (const handler of this.handlers) {
       const state = EFFECTS.get(handler)?.snapshot?.(this.engine);
@@ -216,8 +218,10 @@ export class SceneItems {
 
   close() {
     this.lifetime.abort();
+    this.nightStorm?.restore();
+    this.nightStorm = null;
     this.endWind();
-    this.crisisStart = null;
+    this.crisisUntil = null;
     try { this.crisis?.close(); }
     catch (e) { this.log('mech crisis cleanup: ' + e.message); }
     this.crisis = null;
@@ -232,6 +236,10 @@ export class SceneItems {
   }
 
   tick() {
+    if (this.nightStorm) {
+      this.nightStorm.update(this);
+      if (!this.nightStorm.frame) this.nightStorm = null;
+    }
     for (const wave of this.tsunamis) {
       try { wave.tick(this); }
       catch (e) { this.log('tsunami scan: ' + e.message); }
@@ -239,7 +247,7 @@ export class SceneItems {
     while (this.tsunamis.length && this.now() - this.tsunamis[0].start + 1e-8 >= TSUNAMI_SECONDS) this.tsunamis.shift();
     this.octopusParty?.tick();
     if (this.wind) this.updateWind();
-    if (this.crisisStart != null) this.updateCrisis();
+    if (this.crisisUntil != null) this.updateCrisis();
     this.modern?.tick();
     this.desert?.tick();
     // Only running lawn time advances these waves, including across a reconnect.
@@ -247,6 +255,12 @@ export class SceneItems {
       this.goldRushWaves.shift();
       this.summonWave(GOLD_RUSH_SECOND);
     }
+  }
+
+  startNightStorm() {
+    this.nightStorm?.restore();
+    this.nightStorm = new NightStorm(this);
+    return { ok: true };
   }
 
   // The referee owns the falling suns. Resolve only the approved cell,
@@ -278,15 +292,19 @@ export class SceneItems {
   }
 
   mechCrisis() {
-    if (!this.crisis || !this.updateCrisis(true)) return { ok: false, reason: 'unsupported' };
-    this.crisisStart = this.now();
+    // A second cast buys time without reinstalling hooks or boosting health twice.
+    if (this.crisisUntil == null) {
+      if (!this.crisis || !this.updateCrisis(true)) return { ok: false, reason: 'unsupported' };
+      this.crisisUntil = this.now();
+    }
+    this.crisisUntil += CRISIS_SECONDS;
     return { ok: true, snapshot: true };
   }
 
   updateCrisis(cast = false) {
     try {
       if (cast) this.crisis.start();
-      else if (this.now() - this.crisisStart + 1e-8 < CRISIS_SECONDS) this.crisis.update();
+      else if (this.now() + 1e-8 < this.crisisUntil) this.crisis.update();
       else return this.endCrisis();
       return true;
     } catch (e) {
@@ -296,7 +314,7 @@ export class SceneItems {
   }
 
   endCrisis() {
-    this.crisisStart = null;
+    this.crisisUntil = null;
     try { this.crisis.end(); }
     catch (e) { this.log('mech crisis restore: ' + e.message); }
   }

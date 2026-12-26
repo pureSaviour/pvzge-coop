@@ -1,6 +1,7 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../match/economy.js';
 import { patchMethod, patchMethods } from './nativePatch.js';
 import { mechMovement } from './nativeMech.js';
+import { playThunderSound } from './nativeSounds.js';
 
 export const WIND_SECONDS = 3;
 export const STUN_SECONDS = WIND_SECONDS + 1;
@@ -220,7 +221,7 @@ export function playThunder(square, event) {
   bolt.parent = first.inLane.prjLayer;
   bolt.worldPosition = first.plantPoint.worldPosition;
   native('levelController')?.LevelPlay?.shakeScreen?.();
-  native('SoundRescourses')?.sounds?.playSkyThunderSound?.();
+  playThunderSound();
   for (let i = 1; i < chain.length; i++) {
     const a = chain[i - 1], b = chain[i];
     const line = particles[link](), impact = particles[hit]();

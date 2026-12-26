@@ -246,9 +246,10 @@ test('mirror retries after plants load, restores timer and exact health, and cle
 
 test('CLI lawn stops a bound shooter, lets peas break 400 HP, then resumes it', async () => {
   const { ctx, engine, step } = createBotLawn(world);
-  const plant = async col => (await ctx.spawns.spawn({ kind: 'plant', type: 'peashooter',
+  const plant = async (col, type = 'peashooter') => (await ctx.spawns.spawn({ kind: 'plant', type,
     at: { laneIndex: 1, columnIndex: col } })).entities[0];
   await plant(0);
+  await plant(3, 'lilypad');
   const victim = await plant(3);
   const squid = engine.spawnOctopus(1, 3);
   assert.equal(squid.snapshot().health.totalCurrent, 400);

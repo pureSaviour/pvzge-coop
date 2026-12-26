@@ -62,6 +62,15 @@ export function createBotLawn(world) {
   let windy = false;
   let crisis = false;
   const mechFactor = e => crisis && e.kind === 'zombie' && isMechanicalType(e.type) ? CRISIS_FACTOR : 1;
+  function setCrisis(active) {
+    if (active === crisis) return;
+    crisis = active;
+    for (const e of entities.values()) {
+      if (e.kind !== 'zombie' || !isMechanicalType(e.type)) continue;
+      e.hp = active ? e.hp * CRISIS_FACTOR : e.hp / CRISIS_FACTOR;
+      e.maxHp = active ? e.maxHp * CRISIS_FACTOR : e.maxHp / CRISIS_FACTOR;
+    }
+  }
   const teamOf = e => isPotion(e.type) ? 'zombie' : e.kind === 'plant' || e.kind === 'zombie' ? e.kind : 'neutral';
   let fog = [];
   let seq = 0, sunSeq = 0, t = 0, sun = 0, sunCollected = 0, nextAction = 0, skyAt = 6, ended = false;
@@ -94,7 +103,8 @@ export function createBotLawn(world) {
     const hp = kind === 'zombie'
       ? (/gargantuar|mech|zomboss/i.test(type) ? 1100 : /armor[2-4]|bucket|brick/i.test(type) ? 530 : /armor1|cone/i.test(type) ? 360 : 190)
       : type === OCTOPUS_TYPE ? OCTOPUS_HP : (PLANTS[type]?.hp ?? (RACK_TYPES.includes(type) ? 800 : 300));
-    const e = { id: `bot:${++seq}`, kind, type, lane, col, x: col, hp, maxHp: hp, next: t + 4, pose: 'idle' };
+    const e = { id: `bot:${++seq}`, kind, type, lane, col, x: col, next: t + 4, pose: 'idle' };
+    e.hp = e.maxHp = hp * mechFactor(e);
     if (windy && type === 'skyshooter') e.dizzy = true;
     entities.set(e.id, e);
     if (kind === 'plant') (type === 'lilypad' ? pads : plants).set(key(lane, col), e);
@@ -410,10 +420,10 @@ export function createBotLawn(world) {
   const engine = {
     supportsZombie,
     createMechCrisis: () => ({
-      start() { crisis = true; },
+      start() { setCrisis(true); },
       update() {},
-      end() { crisis = false; },
-      close() { crisis = false; },
+      end() { setCrisis(false); },
+      close() { setCrisis(false); },
     }),
     startTurbulence() {
       return {
@@ -521,6 +531,7 @@ export function createBotLawn(world) {
       const attack = zombie?.smash;
       return {
         boardX: x,
+        crisisHp: zombie && mechFactor(zombie) > 1,
         pose: zombie?.pose,
         animation: attack ? ['Smash', Math.round(attack.start * 1000), 1,
           Math.min(1, attack.age / 3), mechFactor(zombie)] : undefined,

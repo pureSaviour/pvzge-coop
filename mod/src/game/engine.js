@@ -3,13 +3,13 @@
 // Names marked PROBE are still unconfirmed; the rest were checked against the probe dumps in log/.
 import { mirrorSunDrops, watchSunDrops } from './nativeSun.js';
 import { interceptFlatShots, mirrorProjectiles, watchProjectiles } from './nativeProjectiles.js';
-import { mirrorBattleSounds, watchBattleSounds } from './nativeSounds.js';
+import { mirrorBattleSounds, playThunderSound, watchBattleSounds } from './nativeSounds.js';
 import { createPlantReplica } from './nativePlants.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
-import { createMechCrisis } from './future.js';
+import { createMechCrisis, CrisisHealth } from './future.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
   rackCell, spawnWeaponRack } from './kongfu.js';
@@ -80,6 +80,76 @@ export function createEngine(ctx, log = () => {}) {
     return document.getElementById('GameCanvas') || document.querySelector('canvas');
   }
 
+  function cameraSprite(camera, key) {
+    if (!camera?.targetTexture) return;
+    const matches = sprite => valid(sprite) && sprite.node?.activeInHierarchy &&
+      sprite.spriteFrame?.texture === camera.targetTexture;
+    const cls = findClass('levelController');
+    const controller = cls && cc?.find?.('LevelController')?.getComponent?.(cls);
+    if (matches(controller?.[key])) return controller[key];
+    return cc?.director?.getScene?.()?.getComponentsInChildren?.(cc.Sprite)?.find(matches);
+  }
+
+  // LostCityStage normally renders without textures. A mask below the
+  // native HUD keeps even a pause dialog in the middle of the lawn visible.
+  function blackoutBehindHud() {
+    if (!cc?.Graphics || !cc.Node || !cc.UITransform) return;
+    const hud = cc.find?.('Canvas/UIInGame');
+    const parent = hud?.parent;
+    const bounds = parent?.getComponent?.(cc.UITransform);
+    if (!hud?.activeInHierarchy || !(bounds?.width > 0 && bounds.height > 0) ||
+        !Number.isFinite(bounds.anchorX) || !Number.isFinite(bounds.anchorY)) return;
+    const node = new cc.Node('PvpNightStorm');
+    const remove = () => {
+      if (!valid(node)) return;
+      node.active = false;
+      node.destroy();
+    };
+    try {
+      node.layer = hud.layer;
+      node.addComponent('cc.UITransform');
+      parent.insertChild(node, hud.getSiblingIndex());
+      const mask = node.addComponent('cc.Graphics');
+      if (!mask?.enabledInHierarchy) { remove(); return; }
+      const { width, height, anchorX, anchorY } = bounds;
+      mask.fillColor = new cc.Color(0, 0, 0, 255);
+      mask.rect(-width * anchorX, -height * anchorY, width, height);
+      mask.fill();
+      return remove;
+    } catch (e) { remove(); throw e; }
+  }
+
+  // Both render textures must be hidden together. Never leave characters
+  // visible over a black board, or keep half a tint if a setter fails.
+  function blackoutLawn() {
+    const ui = findClass('UIInGame')?.component;
+    if (!ui?.CameraLawn || typeof cc?.Color !== 'function') return;
+    const originals = [];
+    const black = c => c?.r === 0 && c.g === 0 && c.b === 0;
+    function restore() {
+      for (const { sprite, r, g, b } of originals) {
+        try {
+          const color = valid(sprite) && sprite.color;
+          if (black(color)) sprite.color = new cc.Color(r, g, b, color.a);
+        } catch (e) { log('restore night storm tint: ' + e.message); }
+      }
+    }
+    try {
+      if (!ui.CameraLawn.targetTexture && !ui.CameraCharacter?.targetTexture) return blackoutBehindHud();
+      const lawn = cameraSprite(ui.CameraLawn, 'LawnRTSprite');
+      const characters = cameraSprite(ui.CameraCharacter, 'CharacterRTSprite');
+      if (!lawn || !characters || lawn === characters) return;
+      for (const sprite of [lawn, characters]) {
+        const color = sprite.color;
+        if (!sprite.enabled || !color || ![color.r, color.g, color.b, color.a].every(Number.isFinite)) return;
+        originals.push({ sprite, r: color.r, g: color.g, b: color.b, a: color.a });
+      }
+      for (const { sprite, a } of originals) sprite.color = new cc.Color(0, 0, 0, a);
+      if (black(lawn.color) && black(characters.color)) return restore;
+    } catch (e) { log('night storm tint: ' + e.message); }
+    restore();
+  }
+
   // World <-> client-pixel projection for the lawn camera (same approach as natural-light).
   function projection() {
     if (!cc?.Vec3) return null;
@@ -91,15 +161,10 @@ export function createEngine(ctx, log = () => {}) {
     if (!valid(camera) || !renderCamera || !(renderCamera.width > 0)) return null;
     let spriteTransform = null, outputCamera = renderCamera;
     if (camera.targetTexture) {
-      const controller = cc.find('LevelController')?.getComponent(findClass('levelController'));
-      let sprite = controller?.LawnRTSprite;
-      if (!valid(sprite) || sprite.spriteFrame?.texture !== camera.targetTexture) {
-        sprite = cc.director.getScene()?.getComponentsInChildren(cc.Sprite)
-          .find(item => valid(item) && item.node.activeInHierarchy && item.spriteFrame?.texture === camera.targetTexture);
-      }
+      const sprite = cameraSprite(camera, 'LawnRTSprite');
       if (!valid(sprite)) return null;
-      spriteTransform = sprite.getComponent(cc.UITransform);
-      outputCamera = cc.director.root?.batcher2D?.getFirstRenderCamera(sprite.node);
+      spriteTransform = sprite.getComponent?.(cc.UITransform);
+      outputCamera = cc?.director?.root?.batcher2D?.getFirstRenderCamera?.(sprite.node);
       if (!spriteTransform || !outputCamera || !(outputCamera.width > 0)) return null;
     }
     const project = (x, y) => {
@@ -578,7 +643,7 @@ export function createEngine(ctx, log = () => {}) {
     };
   }
 
-  function zombieFrame(id, lane, x) {
+  function zombieFrame(id, lane, x, crisis) {
     const Square = findClass('Square');
     if (!Number.isFinite(x) || !Square?.SquareWidth || !Number.isInteger(lane)) return null;
     const origin = Square.getSquareWorldPosition(lane, 0).x;
@@ -593,6 +658,7 @@ export function createEngine(ctx, log = () => {}) {
       haveImp: typeof z?.haveImp === 'boolean' ? z.haveImp : undefined,
       potions: z && [z.potionSpeedLevel || 0, z.potionToughnessLevel || 0, !!z.potionInvisible],
       knightHp: knightHelmetHealth(z),
+      crisisHp: crisis?.boosted?.(z),
       elevation: Square.SquareHeight > 0 && Number.isFinite(z?.height) && Number.isFinite(z?.depth)
         ? (z.height - z.depth) / Square.SquareHeight : undefined,
       facing: Number.isFinite(z?.scale) && z.scale !== 0 ? Math.sign(z.scale) : undefined,
@@ -670,6 +736,7 @@ export function createEngine(ctx, log = () => {}) {
     const z = findLaneZombie(Square, lane, id) || characterPool('zombie').find(z => z.uuid === id);
     if (!z?.node?.isValid || !Square.SquareWidth) return null;
     let applyingHealth = false;
+    let crisisHealth;
     const knightHelmet = mirrorKnightHelmet(z, log);
     const spawnDisplay = z.body?.db;
     const frameEvent = cc?.dragonBones?.EventObject?.FRAME_EVENT
@@ -707,6 +774,13 @@ export function createEngine(ctx, log = () => {}) {
     let originalSpeed;
     return {
       syncKnightHelmet: knightHelmet?.sync,
+      syncCrisisHealth(active) {
+        if (active) return (crisisHealth ??= new CrisisHealth()).sync([z]);
+        if (!crisisHealth) return false;
+        crisisHealth.clear();
+        crisisHealth = null;
+        return true;
+      },
       position(boardX, row, motionPose, visual, playbackScale = 1, elevation = visual?.elevation) {
         if (!z.node?.isValid || !z.isAlive()) return;
         const start = Square.getSquareWorldPosition(row, 0);
@@ -780,6 +854,7 @@ export function createEngine(ctx, log = () => {}) {
       },
       close(message) {
         if (animatedDisplay) animatedDisplay.timeScale = Number.isFinite(originalSpeed) ? originalSpeed : 1;
+        crisisHealth?.clear();
         knightHelmet?.close();
         if (detachFrameEvents && z.node?.isValid) spawnDisplay.addEventListener(frameEvent, listener, z);
         for (const [key, owned, value] of originals) {
@@ -973,6 +1048,7 @@ export function createEngine(ctx, log = () => {}) {
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
     playThunder: event => playThunder(findClass('Square'), event),
+    blackoutLawn, playThunderSound,
     skyCharges() {
       try { return skyCharges(findClass('Square')); }
       catch (e) { log('sky charge snapshot: ' + e.message); }

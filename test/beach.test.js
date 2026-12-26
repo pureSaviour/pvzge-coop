@@ -37,7 +37,7 @@ test('beach skill ships a square RGBA icon', () => {
   assert.equal(png.readUInt32BE(20), 256);
 });
 
-test('Beach loads native water for both players and keeps lily pads in the plant chooser', () => {
+test('Beach leaves only the first column dry for both players and keeps lily pads in the plant chooser', () => {
   for (const role of ['lawn', 'replica']) {
     const objects = buildLevelObjects(world, role);
     const { StageModule, Modules } = objects[0].objdata;
@@ -46,7 +46,7 @@ test('Beach loads native water for both players and keeps lily pads in the plant
     assert.ok(Modules.indexOf('RTID(Tide@CurrentLevel)') < Modules.indexOf('RTID(SeedBank@CurrentLevel)'));
     const tide = objects.find(o => o.aliases?.includes('Tide'));
     assert.equal(tide.objclass, 'TideProperties');
-    assert.equal(tide.objdata.StartingWaveLocation, 5);
+    assert.equal(tide.objdata.StartingWaveLocation, 8);
     const bank = objects.find(o => o.objclass === 'SeedBankProperties').objdata;
     if (role === 'lawn') {
       assert.equal(bank.UnlockAll, true);
@@ -62,7 +62,7 @@ test('Beach loads native water for both players and keeps lily pads in the plant
 test('native lily pad terrain tracks the tide limit, ignoring occupied cells and temporary blocks', async t => {
   const original = globalThis.System;
   t.after(() => { globalThis.System = original; });
-  const level = { component: { waveEventsStatisticed: true }, maxTideDistance: 5 };
+  const level = { component: { waveEventsStatisticed: true }, maxTideDistance: 8 };
   globalThis.System = { get: id => id.endsWith('/levelController.ts') ? { LevelPlay: level } : null };
   const square = { getLnC: (lane, col) => ({
     lilyCooling: true, haveTomb: true, isDeepWater: () => col >= 6, shallowwater: lane === 1 && col === 0,
@@ -70,8 +70,8 @@ test('native lily pad terrain tracks the tide limit, ignoring occupied cells and
   const cc = { director: {}, js: { getClassByName: name => name === 'Square' ? square : null } };
   const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
   await engine.init();
-  assert.equal(engine.lilyPadColumn(0, 3), false);
-  assert.equal(engine.lilyPadColumn(0, 4), true);
+  assert.equal(engine.lilyPadColumn(0, 0), false);
+  assert.equal(engine.lilyPadColumn(0, 1), true);
   assert.equal(engine.lilyPadColumn(1, 0), true);
   level.maxTideDistance = 1;
   assert.equal(engine.lilyPadColumn(0, 4), false);
@@ -107,22 +107,22 @@ test('two energy buys one right-to-left sweep of all 45 tiles, including across 
   assert.equal(lawn.items.snapshot().tsunami[0].hits.length, 10);
   const behind = game.add('plant', 'sunflower', 1, 8);
   const late = game.add('plant', 'peashooter', 3, 0);
-  game.tick(1);
-  assert.equal(game.find('plant', 'wallnut').length, 20);
+  game.tick(1.75);
+  assert.equal(game.find('plant', 'wallnut').length, 5);
   assert.equal(rolls, 0);
-  game.tick(1);
+  game.tick(.25);
   assert.equal(behind.isAlive(), true);
   assert.equal(late.isAlive(), true);
-  assert.equal(rolls, 21);
-  assert.equal(game.find('plant', 'wallnut').length, 20);
-  assert.ok(game.find('plant', 'wallnut').every(p => p.col < 4));
-  assert.equal(lawn.econ.stats.plantsKilled, 25);
+  assert.equal(rolls, 6);
+  assert.equal(game.find('plant', 'wallnut').length, 5);
+  assert.ok(game.find('plant', 'wallnut').every(p => p.col === 0));
+  assert.equal(lawn.econ.stats.plantsKilled, 40);
   assert.equal(lawn.econ.energy, 0);
   await flush();
   game.interval();
   const deaths = packets.filter(m => m.k === M.REMOVED);
-  assert.equal(deaths.length, 30);
-  assert.equal(new Set(deaths.map(m => m.id)).size, 30);
+  assert.equal(deaths.length, 45);
+  assert.equal(new Set(deaths.map(m => m.id)).size, 45);
   assert.ok(deaths.every(m => m.effect === 'tsunami'));
   game.tick(TSUNAMI_SECONDS - 2.25);
   assert.equal(lawn.items.snapshot().tsunami, undefined);
@@ -334,11 +334,11 @@ test('a reconnect restores the pad before its occupant even in reverse snapshot 
   t.after(() => mirror.stop());
   const snapshot = ents => mirror.onMessage({ k: M.SNAP, baseline: true, ents });
   const ents = [
-    ['p:1', 'plant', 'wallnut', 2, 4, null, 100],
+    ['p:1', 'plant', 'wallnut', 2, 1, null, 100],
     ['p:2', 'plant', 'sunflower', 2, 5, null, 100],
-    ['p:3', 'plant', 'lilypad', 2, 4, null, 100],
+    ['p:3', 'plant', 'lilypad', 2, 1, null, 100],
     ['p:4', 'plant', 'lilypad', 2, 5, null, 100],
-    ['p:5', 'plant', 'peashooter', 0, 1, null, 100],
+    ['p:5', 'plant', 'peashooter', 0, 0, null, 100],
   ];
   snapshot(ents);
   await flush();
@@ -351,29 +351,43 @@ test('a reconnect restores the pad before its occupant even in reverse snapshot 
   assert.equal(mirror.loadingPads.size, 0);
 });
 
+test('all five lanes allow bare planting only in column one and accept lily pads across columns two to nine', async () => {
+  const { ctx } = createBotLawn(world);
+  for (let laneIndex = 0; laneIndex < 5; laneIndex++) {
+    for (let columnIndex = 0; columnIndex < 9; columnIndex++) {
+      const plant = type => ctx.spawns.spawn({ kind: 'plant', type, at: { laneIndex, columnIndex } });
+      if (columnIndex === 0) {
+        assert.equal((await plant('lilypad')).ok, false);
+      } else {
+        assert.equal((await plant('wallnut')).ok, false);
+        assert.equal((await plant('lilypad')).ok, true);
+      }
+      assert.equal((await plant('wallnut')).ok, true);
+    }
+  }
+});
+
 test('the CLI lawn can plant on pads in water and a lethal roll leaves a reusable pad', async t => {
   const game = createBotLawn(world);
   const { lawn, cast } = beach(t, game);
   const plant = (type, col) => game.ctx.spawns.spawn({ kind: 'plant', type, at: { laneIndex: 2, columnIndex: col } });
-  assert.equal((await plant('lilypad', 3)).ok, false);
-  assert.equal((await plant('wallnut', 4)).ok, false);
-  const [pad] = (await plant('lilypad', 4)).entities;
-  assert.equal((await plant('lilypad', 4)).ok, false);
-  const [top] = (await plant('wallnut', 4)).entities;
+  const [pad] = (await plant('lilypad', 1)).entities;
+  assert.equal((await plant('lilypad', 1)).ok, false);
+  const [top] = (await plant('wallnut', 1)).entities;
   lawn.items.random = () => .09;
   await cast(1);
-  game.step(1.25);
+  game.step(2);
   assert.equal(top.isAlive(), false);
   assert.equal(pad.isAlive(), true);
-  assert.equal((await plant('peashooter', 4)).ok, true);
+  assert.equal((await plant('peashooter', 1)).ok, true);
   assert.equal(lawn.econ.stats.plantsKilled, 1);
 });
 
-test('Beach bot buys a pad before placing a wall-nut in the first water column', async () => {
+test('Beach bot buys a pad before placing a wall-nut in water', async () => {
   const game = createBotLawn(world);
   game.ctx.player.setSun(200);
   const spawn = (kind, type, col) => game.ctx.spawns.spawn({ kind, type, at: { laneIndex: 2, columnIndex: col } });
-  await spawn('plant', 'peashooter', 1);
+  await spawn('plant', 'peashooter', 0);
   await spawn('zombie', 'beach', 5);
   game.step(.1); // Plant a sunflower. The walker enters column 4.
   game.step(.75);

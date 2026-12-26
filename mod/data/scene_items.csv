@@ -10,10 +10,11 @@
 #          weaponRack = 从 min_col 起随机选四格，四架就位时顶飞格内植物。左右推拉时撞架的植物沿移动方向弹飞
 #          goldRush = 每行一只鸡贼僵尸和一只机械牛，8 秒后每行两只淘金僵尸、一只骑牛竞技传奇和一只斗篷僵尸
 #          desertTravel = 每行一团风滚草，向左推僵尸半格，在左起第 2 列停下并继续抵挡非穿透平射
-#          mechCrisis = 僵尸方机械单位（含僵王）攻速、移速、攻击力、防御力提高 50%，免疫脉冲黄桃，持续 5 秒
+#          nightStorm = 仅植物方的草坪陷入黑夜 6 秒，第 2 秒和第 4 秒各照亮全场 1 秒
+#          mechCrisis = 僵尸方机械单位（含僵王）血量、攻速、移速、攻击力、防御力提高 50%，免疫脉冲黄桃，每次追加 5 秒，属性不叠加
 #          decaySun = 左侧四列随机降下四颗绿阳光，僵尸方点击后该格每株植物受到 700 点伤害，未点击的每颗落地时获得 50 脑子
 #          thunder = 原生雷电波次，param 为连锁格数上限；turbulence = 全场气流 3 秒，飞行植物再眩晕 1 秒
-#          tsunami = 五行巨浪从右向左横扫全场，禁放莲叶列和莲叶上的普通植物每株每浪判定一次，死亡率 10%
+#          tsunami = 第 1 列是沙滩，第 2–9 列是水域。海啸横扫全场，沙滩和莲叶上的普通植物每株每浪有 10% 概率死亡
 #          octopusParty = 随机向不同植物格抛出 4 只章鱼，落地捆绑，击破或满 20 秒解除
 # texture: 道具槽贴图（模组内 png，留空则用 icon 列的 emoji）
 # fog 的 param 是每次增加的列数，从右向左扩展，最多覆盖五列；选项在 scene_item_options.csv，placements 是一次付费可放置的数量。
@@ -27,6 +28,7 @@ cowboy,gold_rush,金矿热潮,⛏️,3,0,40,none,0,goldRush,,,1
 cowboy,desert_travel,沙漠旅行,🌾,2,0,0,none,0,desertTravel,,,2,assets/cowboy/tumbleweed.png
 kongfu,black_hole,时空黑洞,🌌,1,0,0,none,0,chiHole,,,1
 kongfu,weapon_rack,武器架,⚔️,1,0,0,none,4,weaponRack,,,2
+lostcity,night_storm,电闪雷鸣,⛈️,2,0,0,none,0,nightStorm,,,1,assets/lostcity/night_storm.png
 future,mech_crisis,智械危机,⚙️,2,0,0,none,0,mechCrisis,,,1,assets/future/mech_crisis.png
 future,decay_sun,腐朽阳光,🟢,2,0,0,none,0,decaySun,,,2,assets/future/decay_sun.png
 dark,fog,迷雾,🌫️,1,0,0,none,0,fog,,,1,assets/dark/fog.png

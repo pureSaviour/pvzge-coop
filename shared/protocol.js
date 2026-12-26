@@ -103,13 +103,18 @@ export function packEntity(e) {
       while (tuple.length < 14) tuple.push(null);
       tuple.push(Number.isFinite(e.elevation) ? Math.round(e.elevation * 1000) / 1000 : null, e.facing ?? null);
     }
+    if (e.crisisHp) {
+      while (tuple.length < 16) tuple.push(null);
+      tuple.push(true);
+    }
   }
   return tuple;
 }
 export function unpackEntity(a) {
   if (!Array.isArray(a) || a.length < 7) return null;
   const [id, kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp, elevation, facing] = a;
-  return { id: String(id), kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp, elevation, facing };
+  return { id: String(id), kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp, elevation, facing,
+    crisisHp: a[16] === true };
 }
 const round1 = v => (Number.isFinite(v) ? Math.round(v * 10) / 10 : null);
 

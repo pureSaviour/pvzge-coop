@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>失落之城 · 电闪雷鸣</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100vh; color:#ecfff5; font:600 15px "Microsoft YaHei",sans-serif;
+    background:radial-gradient(ellipse at 50% 0,#183d4d,#071328 75%); display:grid; place-items:center }
+  main { width:min(94vw,1000px); margin:20px 0 }
+  header, footer, nav { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+  header { margin-bottom:16px }
+  h1 { font-size:31px; color:#fff2bd; margin:3px 0 0; letter-spacing:.08em }
+  small { color:#86dfd4; letter-spacing:.12em }
+  nav { margin-left:auto; gap:3px; background:#08172a; padding:4px; border-radius:14px }
+  button { cursor:pointer; border:none; padding:10px 16px; border-radius:10px; color:#bae1eb; font:inherit; background:transparent }
+  button:hover { background:#254661 }
+  button[aria-pressed=true] { background:#27626d; color:white }
+  section { position:relative; border-radius:20px; overflow:hidden; box-shadow:0 0 0 2px #588e91,0 10px 30px #0003 }
+  canvas { display:block; width:100% }
+  #fx { position:absolute; inset:0; pointer-events:none }
+  #phase { position:absolute; bottom:14px; left:15px; background:#081327de; color:#fff1b2; border-radius:8px; padding:6px 12px }
+  footer { margin-top:20px; gap:8px }
+  #play { color:#17283d; background:#ffcf56; min-width:7em }
+  #play:hover { background:#ffdf7e }
+  #time { flex:1; height:12px; min-width:110px; margin:0 8px; cursor:pointer; border-radius:10px; appearance:none;
+    background:linear-gradient(90deg,#344871 0 33.333%,#8feaff 33.333% 50%,#344871 50% 66.667%,#8feaff 66.667% 83.333%,#344871 83.333%) }
+  #time::-webkit-slider-thumb { appearance:none; width:18px; height:23px; border-radius:6px; background:#fff6ce; box-shadow:0 0 0 2px #08172a }
+  output { font-variant-numeric:tabular-nums; font-size:16px }
+  p { font-size:13px; color:#99bdcd; font-weight:400; margin:16px 0 0; line-height:1.7 }
+  @media(max-width:680px){body{font-size:12px} h1{font-size:24px} nav{margin-left:0} #time{order:4;flex-basis:100%;margin-top:10px} output{margin-left:auto}}
+</style>
+<main>
+  <header>
+    <div><small>失落之城　·　2 点能量</small><h1>电闪雷鸣</h1></div>
+    <nav aria-label="预览视角"><button id="plant" aria-pressed="true">植物方</button><button id="zombie" aria-pressed="false">僵尸方</button></nav>
+  </header>
+  <section>
+    <canvas id="lawn" width="1440" height="810"></canvas>
+    <canvas id="fx" width="1440" height="810"></canvas>
+    <span id="phase"></span>
+  </section>
+  <footer>
+    <button id="play">施放技能</button><button id="restart">重播</button>
+    <input id="time" type="range" min="0" max="6" step=".01" aria-label="技能经过时间">
+    <output></output>
+  </footer>
+  <p>示意草坪在 6 秒内闪光两次。时间轴的浅蓝段为照明时段（2–3 秒、4–5 秒）。可拖动进度或切换双方视角。</p>
+</main>
+<script type="module">
+import { FLASH_STARTS, NIGHT_STORM_SECONDS, nightStormFrame } from '/mod/src/game/lostCity.js';
+import { drawNightStorm } from '/mod/src/ui/nightStormOverlay.js';
+const $ = s => document.querySelector(s);
+const ctx = $('#lawn').getContext('2d'), fx = $('#fx').getContext('2d');
+const time = $('#time'), play = $('#play');
+const TAU = Math.PI * 2;
+function oval(x,y,a,b,color,angle=0) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x,y,a,b,angle,0,TAU); ctx.fill();
+}
+function field() {
+  ctx.scale(1.2,1.2);
+  ctx.fillStyle = '#1a6351'; ctx.fillRect(0,0,1200,675);
+  for (let i=0;i<180;i++) {
+    const x = i*277%1200, y = i*109%675, angle = i*7;
+    oval(x,y,66,19,'#113f38',angle);
+    oval(x,y-6,58,16,['#4f993b','#267759','#5aa843'][i%3],angle);
+  }
+  ctx.translate(105,62);
+  for (const [margin,color] of [[25,'#193f34'],[19,'#bc8d45'],[14,'#ffe085'],[6,'#726339']]) {
+    ctx.fillStyle = color; ctx.fillRect(-margin,-margin,990+margin*2,550+margin*2);
+  }
+  for(let i=0;i<45;i++) {
+    const x=i%9*110, y=Math.floor(i/9)*110;
+    ctx.fillStyle = i%2 ? '#8ec346' : '#a9d552'; ctx.fillRect(x,y,110,110);
+    for(let j=0;j<8;j++) oval(x+12+(i*37+j*49)%86,y+10+(i*21+j*25)%88,7,3,j%2 ? '#fcff8954' : '#3d83252e',-.4);
+  }
+  for (const [row,col] of [[0,1],[1,0],[1,3],[2,1],[2,4],[3,0],[4,2]]) {
+    const x=55+col*110,y=55+row*110;
+    oval(x,y+33,42,10,'#22532461');
+    for(const d of [-1,1]) oval(x+17*d,y+22,28,11,'#30733e',-.48*d);
+    for(let i=0;i<7;i++) {
+      const a=i*TAU/7;
+      oval(x+Math.cos(a)*24,y-8+Math.sin(a)*24,18,13,'#933559',a);
+      oval(x+Math.cos(a)*24,y-10+Math.sin(a)*24,16,10,'#ff6380',a);
+    }
+    oval(x,y-9,24,22,'#7c4233'); oval(x,y-9,21,19,'#ffcc42');
+    for(const d of [-1,1]) oval(x+8*d,y-10,3.5,6,'#452638');
+  }
+  for(const [row,col] of [[0,7],[1,5],[2,8],[3,6],[4,7]]) {
+    const x=55+col*110,y=55+row*110;
+    oval(x,y+36,42,10,'#22532461');
+    oval(x,y,37,43,'#36463b'); oval(x,y,33,39,'#6bc2a4');
+    for(const d of [-1,1]) {
+      oval(x+14*d,y-3,11,13,'#283e3e'); oval(x+14*d-3,y-4,4,5,'#f4ff98');
+    }
+    ctx.fillStyle='#344532'; ctx.fillRect(x-19,y+16,38,8);
+    ctx.fillStyle='#ffffc8'; ctx.fillRect(x-13,y+16,8,6); ctx.fillRect(x+4,y+16,9,6);
+    oval(x,y-32,45,9,'#704129',.08); oval(x,y-38,42,9,'#f5c464',.08);
+  }
+}
+field();
+let age=Number(location.hash.slice(1)) || 0, plants=true, running=false, last;
+let ready = !location.hash;
+function show(t) {
+  time.value = age = Math.max(0,Math.min(t,NIGHT_STORM_SECONDS));
+  const frame = !ready && plants && nightStormFrame(age);
+  drawNightStorm(fx,frame);
+  $('#phase').textContent = !plants ? '僵尸方 · 视野正常' : ready ? '施放前' : !frame ? '恢复白昼' :
+    frame.flash ? '闪电照明　'+frame.flash+' / '+FLASH_STARTS.length : '黑夜';
+  $('output').textContent = age.toFixed(2)+' / 6.00 秒';
+  play.textContent = running ? '暂停' : age > 0 && age < NIGHT_STORM_SECONDS ? '继续' : '施放技能';
+}
+function advance(now) {
+  if (!running) return;
+  const next = age+(now-last)/1000;
+  last = now;
+  running = next < NIGHT_STORM_SECONDS;
+  show(next);
+  if (running) requestAnimationFrame(advance);
+}
+function start(t) {
+  last = performance.now();
+  if (!running) requestAnimationFrame(advance);
+  ready = false; running = true; show(t);
+}
+time.oninput = () => { ready=false; running=false; show(+time.value); };
+play.onclick = () => { if (running) { running=false; show(age); } else start(age >= NIGHT_STORM_SECONDS ? 0 : age); };
+$('#restart').onclick = () => start(0);
+for (const button of document.querySelectorAll('nav button')) button.onclick = () => {
+  plants = button.id === 'plant';
+  $('#plant').setAttribute('aria-pressed',plants);
+  $('#zombie').setAttribute('aria-pressed',!plants);
+  show(age);
+};
+show(age);
+</script>
+</html>
