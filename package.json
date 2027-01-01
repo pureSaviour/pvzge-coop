@@ -8,7 +8,8 @@
     "build": "node scripts/build.mjs",
     "test": "node --test \"test/*.test.js\"",
     "helper": "node helper/src/index.js",
-    "bot": "node tools/bot-peer.js"
+    "bot": "node tools/bot-peer.js",
+    "pr:check": "node scripts/pr-check.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"
