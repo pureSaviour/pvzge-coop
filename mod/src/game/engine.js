@@ -13,6 +13,7 @@ import { showRift } from './nativeRift.js';
 import { createMechCrisis } from './future.js';
 import { BoostHealth } from './nativeBoost.js';
 import { createMusicParty, nativeJamPlayer } from './eighties.js';
+import { hologramSources, prepareHologram, loadHologramModel } from './nativeChoir.js';
 import { ICEBLOCK_TYPE, mirrorFrostWind, mirrorIceBlock, mirrorSnowstorm, plantIceBlock,
   snowstormPrefab, snowstormWave, startSnowstorm, supportsFrostWind } from './iceage.js';
 import { startPolarDomain } from './polarDomain.js';
@@ -1118,6 +1119,9 @@ export function createEngine(ctx, log = () => {}) {
     mirrorSkyCharges: () => mirrorSkyCharges(findClass('Square')),
     createMechCrisis: () => createMechCrisis(zombieClass()),
     createMusicParty: () => createMusicParty(zombieClass(), findClass),
+    hologramSources: () => hologramSources(findClass('Square'), characterPool('zombie')),
+    prepareHologram: hp => prepareHologram(cc, findClass('Square'), hp),
+    loadHologramModel: type => loadHologramModel(cc, findClass('Square'), type),
     mirrorMusicParty: () => nativeJamPlayer(),
     damagePlantLayer(id, lane, col, amount) {
       // Plant.dealDamage redirects an entire stack to its front layer.

@@ -10,6 +10,27 @@
 // fall back to the drawings below.
 import { squared } from './textures.js';
 import { patchMethod } from './nativePatch.js';
+import { MAX_SCENE_ENERGY } from '../match/economy.js';
+
+// GE builds the meter once, using the player's unlocked plant-food slot count.
+// Let the native layout create all five dots for this zombie level only.
+export function prepareZombieEnergySlots(engine) {
+  const get = name => globalThis.System?.get?.('chunks:///_virtual/' + name + '.ts');
+  const counter = get('PlantFoodCount')?.PlantFoodCount ?? engine.findClass?.('PlantFoodCount');
+  const level = get('levelController')?.LevelPlay ?? engine.findLevelHolder?.();
+  if (!counter || !Number.isFinite(level?.BasePFSlotcount)) return;
+  const restore = patchMethod(counter.prototype, 'onLoad', load => function (...args) {
+    restore();
+    const original = level.BasePFSlotcount;
+    try {
+      level.BasePFSlotcount = MAX_SCENE_ENERGY;
+      return load.apply(this, args);
+    } finally {
+      level.BasePFSlotcount = original;
+    }
+  });
+  return restore;
+}
 
 const PATHS = {
   sunSlot: 'Canvas/UIInGame/SunSlot',

@@ -17,6 +17,7 @@ import { showSunIdol } from './sunPlunderOverlay.js';
 import { FIRST_WATER_COL, TSUNAMI_PROTECTED_DEATH_CHANCE } from '../game/beach.js';
 import { showTsunamis } from './tsunamiOverlay.js';
 import { SharkOverlay } from './sharkOverlay.js';
+import { ChoirOverlay } from './choirOverlay.js';
 import { SHARK_DAMAGE, SHARK_SPEED, SHARK_WARNING } from '../game/shark.js';
 import { showOctopusParty } from './octopusOverlay.js';
 import { showTumbleweeds } from './desertOverlay.js';
@@ -35,6 +36,7 @@ const itemHints = {
   powderKeg: '火药桶狂欢 · 消耗 1 格火药，无冷却。点击黄圈内的友方僵尸绑桶，每只限一桶。死亡时对周围 3×3 内每株植物造成 900 点伤害，不伤僵尸，击杀不回火药。',
   sunPlunder: '太阳神的掠夺 · 开局 75 秒解锁，消耗 2 格绷带，冷却 40 秒。在第 5–9 列空格放置 600 生命的神像。12 秒内吸收最多 100 点新阳光。存活到期转为等量脑子，提前击破则掉落全部阳光。',
   musicParty: '音乐派对 · 开局 20 秒解锁，消耗 2 点能量，冷却 40 秒。任选一种原版曲风，持续 25–30 秒。全体己方僵尸（含僵王和新入场单位）血量、攻速、攻击力各提高 50%，另有曲风加成。',
+  hologramChoir: '假唱天团 · 消耗 1 点能量，冷却 15 秒。场上每只己方僵尸（含巨人、僵王）在前方一格生成全息分身，持续 6 秒。分身拥有本体最大生命的 30%，能吸引植物攻击，行走和啃食均不造成伤害。被击破时化为彩色音符。',
   snowstorm: '暴风雪 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。双股寒风从右向左扫过五行，冻结可被冰封的植物。3 秒后，雪卷将 2 只洞窟路障僵尸送到左起第 4–5 列。',
   polarDomain: `极寒领域 · 开局 20 秒解锁，消耗 2 点能量，冷却 25 秒。持续 ${POLAR_SECONDS} 秒，全场植物攻速降低 50%，己方僵尸移速提高 50%。火焰系植物攻速不变，攻击力降低 20%。`,
   frostArmor: `冰霜铠甲 · 开局 20 秒解锁，消耗 2 点能量，冷却 25 秒。为在场的己方僵尸各加一层 ${FROST_HP} 点冰甲，火焰消耗 ${FIRE_MELT} 倍耐久。再次施放补满冰甲，无可补充的目标时不扣能量。`,
@@ -461,6 +463,15 @@ export class Hud {
       if (waves?.length) rects = this.rects();
       this.tsunamiCanvas = showTsunamis(this.overlay.layers.effects, this.tsunamiCanvas, rects, waves, now);
     }
+    const choir = s?.phase === 'running' && (source?.items?.choir?.frames ?? source?.holograms);
+    if (choir?.length) {
+      this.choirView ??= new ChoirOverlay(this.engine, this.log);
+      this.choirView.update(this.overlay.layers.effects, rects ?? this.rects(), choir, now,
+        this.match.textures?.items?.hologram_choir, this.reducedMotion?.matches);
+    } else if (this.choirView) {
+      this.choirView.close();
+      this.choirView = null;
+    }
     const sharks = s?.phase === 'running' && (this.match.lawn?.items?.sharkAttack?.sharks ?? this.match.replica?.sharks);
     if (sharks?.length) {
       this.sharkView ??= new SharkOverlay(this.engine, this.log);
@@ -670,6 +681,7 @@ export class Hud {
     this.tsunamiCanvas?.remove();
     this.sharkView?.close();
     this.octopusCanvas?.remove();
+    this.choirView?.close();
     this.desertCanvas?.remove();
     this.clearMinecarts();
     this.windCanvas?.remove();

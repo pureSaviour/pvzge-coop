@@ -5,6 +5,7 @@
 import { zombieCardMap, MAX_ZOMBIE_SLOTS } from './placeholders.js';
 import { BEACH_TIDE_COLUMNS } from './beach.js';
 import { lostCityTrapTiles } from './lostCity.js';
+import { prepareZombieEnergySlots } from './nativeHud.js';
 
 export const ROLE_LAWN = 'lawn';
 export const ROLE_REPLICA = 'replica';
@@ -73,6 +74,7 @@ export class LevelLauncher {
 
   prepare(world, role) {
     this.objects = buildLevelObjects(world, role);
+    this.zombieEnergy = role === ROLE_REPLICA && !!world.resource;
     this.log(`PvP level built for ${world.id} (${role})`);
     return this.objects[0].objdata.Name;
   }
@@ -98,6 +100,10 @@ export class LevelLauncher {
       this.unsub = () => done(() => reject(new Error('cancelled')));
     });
     loaded.catch(() => {});
+    if (this.zombieEnergy) {
+      try { this.restoreSlots = prepareZombieEnergySlots(this.engine); }
+      catch (e) { this.log('zombie energy slots: ' + e.message); }
+    }
     let started;
     try { started = await this.engine.startCustomLevel(this.objects); }
     catch (e) { started = { ok: false, reason: e.message }; }
@@ -115,10 +121,12 @@ export class LevelLauncher {
   }
 
   cancel() {
+    this.restoreSlots?.();
+    this.restoreSlots = null;
     if (this.unsub) this.unsub();
   }
 
-  // kept for MatchController: nothing was modified, so only pending waits are cancelled
+  // Also remove an unused meter hook if the level never finished loading.
   restore() {
     this.cancel();
   }

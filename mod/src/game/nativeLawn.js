@@ -550,8 +550,8 @@ export class NativeLawn {
               seenPlants.add(snap.id);
             }
             if (kind === 'zombie') {
-              // The cart has its own visual frame. Only passengers use the zombie stream.
-              if (this.items.minecart?.isCart(snap.id)) continue;
+              // Private hitboxes use scene frames, never real zombie lives or death credits.
+              if (this.items.minecart?.isCart(snap.id) || this.items.choir?.ids.has(snap.id)) continue;
               if (seenZombies.has(snap.id)) continue;
               seenZombies.add(snap.id);
               if (this.deadZombies.has(snap.id)) continue;

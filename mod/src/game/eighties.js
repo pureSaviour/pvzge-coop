@@ -1,5 +1,6 @@
 import { BOOST_FACTOR, BoostHealth, poweredAttack } from './nativeBoost.js';
 import { patchMethods } from './nativePatch.js';
+import { HOLOGRAM } from './hologramChoir.js';
 
 const native = file => globalThis.System?.get?.('chunks:///_virtual/' + file + '.ts');
 // Walk factors include GE's own jam modifiers.
@@ -60,7 +61,7 @@ export function nativeJamPlayer() {
   };
 }
 
-const ally = z => !z.hypnotized && !z.dead;
+const ally = z => !z.hypnotized && !z.dead && !z[HOLOGRAM];
 
 // Scale only the time consumed by attacks. GE's general speed controls walking,
 // control effects and several timers that should retain their original rates.

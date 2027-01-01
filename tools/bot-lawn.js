@@ -84,12 +84,12 @@ export function createBotLawn(world) {
   const mechFactor = e => crisis && e.kind === 'zombie' && isMechanicalType(e.type) ? CRISIS_FACTOR : 1;
   const healthFactor = e => party && e.kind === 'zombie' ? BOOST_FACTOR : mechFactor(e);
   const attackRate = z => party ? party.rate ?? BOOST_FACTOR : mechFactor(z);
-  const incoming = e => party && e.kind === 'zombie' ? party.incoming ?? 1 : 1 / mechFactor(e);
+  const incoming = e => party && e.kind === 'zombie' && !e.hologram ? party.incoming ?? 1 : 1 / mechFactor(e);
   function setParty(stats) {
     if (party === stats) return;
     party = stats;
     for (const z of entities.values()) {
-      if (z.kind !== 'zombie') continue;
+      if (z.kind !== 'zombie' || z.hologram) continue;
       const factor = stats ? BOOST_FACTOR : 1 / BOOST_FACTOR;
       z.hp *= factor;
       z.maxHp *= factor;
@@ -243,7 +243,9 @@ export function createBotLawn(world) {
       return false;
     }
     if (!plant || plant.dizzy || bound(plant) || !entities.has(plant.id) || !PLANTS[plant.type] || z.x - plant.x >= .43) return false;
-    if (gargantuar(z.type)) {
+    if (z.hologram) {
+      z.pose = 'eat';
+    } else if (gargantuar(z.type)) {
       z.pose = 'idle';
       z.smash = { target: plant, start: t, age: 0, hit: false };
     } else {
@@ -295,7 +297,7 @@ export function createBotLawn(world) {
   }
 
   function checkLane(lane, row, dt) {
-    const front = row.find(z => z.x <= HOUSE_X && entities.has(z.id));
+    const front = row.find(z => !z.hologram && z.x <= HOUSE_X && entities.has(z.id));
     if (front && mowers[lane]) {
       mowers[lane] = false;
       movingMowers[lane] = { x: MOWER_START_X, moveAt: t + MOWER_WINDUP };
@@ -472,6 +474,7 @@ export function createBotLawn(world) {
         z.pose = 'walk';
         z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : WALK_SPEED) * dt * (polar ? POLAR_WALK : 1) *
           (windy ? WIND_SPEED : 1) * (party?.walk ?? mechFactor(z));
+        if (z.hologram) z.x = Math.max(0, z.x);
         z.col = Math.round(z.x);
       }
       checkLane(lane, row, dt);
@@ -519,6 +522,21 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    hologramSources: () => [...entities.values()].filter(e => e.kind === 'zombie' && !e.hologram),
+    prepareHologram(hp) {
+      let z;
+      return {
+        get id() { return z?.id; },
+        mount(lane, x) {
+          z = add('zombie', 'eighties', lane, Math.round(x));
+          z.hologram = true;
+          z.x = x;
+          z.hp = z.maxHp = hp;
+        },
+        read: () => entities.has(z.id) ? { lane: z.lane, x: z.x, eating: z.pose === 'eat' } : null,
+        close() { if (z) remove(z); },
+      };
+    },
     spawnMinecart(lane) {
       const cart = add('zombie', 'minecart', lane, LAST_LAWN_COL);
       cart.cart = true;
@@ -611,7 +629,7 @@ export function createBotLawn(world) {
       update() {},
       heal(fraction) {
         for (const z of entities.values()) {
-          if (z.kind === 'zombie') z.hp = Math.min(z.maxHp, z.hp + z.maxHp * fraction);
+          if (z.kind === 'zombie' && !z.hologram) z.hp = Math.min(z.maxHp, z.hp + z.maxHp * fraction);
         }
       },
       close() { setParty(null); },

@@ -6,6 +6,15 @@ export const LANES = 5;
 export const LAST_LAWN_COL = 8;
 export const MAX_SPAWN_COL = 10;
 export const MAX_LOADOUT = 8;
+export const MAX_SCENE_ENERGY = 5;
+
+// The helper can receive a serialized world from an older mod. Apply the same
+// capacity to that world as to resources loaded directly from the CSV.
+export function sceneResource(resource) {
+  if (!resource) return null;
+  const start = Number.isFinite(resource.start) ? resource.start : 0;
+  return { ...resource, max: MAX_SCENE_ENERGY, start: Math.max(0, Math.min(MAX_SCENE_ENERGY, start)) };
+}
 
 export function onLawn(lane, col) {
   return Number.isInteger(lane) && lane >= 0 && lane < LANES &&
@@ -62,7 +71,7 @@ export class MatchEconomy {
       if (configured && Number.isFinite(rate) && rate >= 0) return rate;
       return fallback;
     });
-    this.resource = world.resource || null;
+    this.resource = sceneResource(world.resource);
     this.energy = this.resource ? this.resource.start : 0;
     this.passiveClock = 0;
     this.readyAt = new Map();   // card id -> match time when usable again
@@ -185,7 +194,7 @@ export class MatchEconomy {
     this.stats[card.currency === 'brain' ? 'zombiesPlaced' : 'itemsUsed']--;
     if (this.testMode) return;
     if (card.currency === 'brain') { this.brains += card.cost; this.stats.brainsSpent -= card.cost; }
-    else this.energy = Math.min(this.resource.max, this.energy + card.cost);
+    else this.addEnergy(card.cost);
     this.readyAt.delete(card.cooldownId ?? card.id);
   }
 

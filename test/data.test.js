@@ -79,6 +79,7 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.equal(t.world('eighties').resource.name, '能量');
   assert.deepEqual(t.world('eighties').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['music_party', 'musicParty', 'none', 2, 20, 40],
+    ['hologram_choir', 'hologramChoir', 'none', 1, 0, 15],
   ]);
   assert.deepEqual(t.world('sky').items.map(i => [i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['thunder', 'none', 1, 15, 12], ['turbulence', 'none', 2, 15, 20],
@@ -102,10 +103,10 @@ test('tables: shipped CSVs load without warnings', () => {
       else if (i.handler === 'potion') assert.deepEqual(i.options.map(o => o.type).sort(), game.plants.filter(p => p.startsWith('zombiepotion_')).sort());
       else if (i.handler === 'fog') assert.deepEqual(i.options.map(o => [o.param, o.cost]), [1, 2, 3, 4, 5].map(n => [n, n]));
       else if (i.handler === 'musicParty') assert.deepEqual(i.options.map(o => o.id), ['jam_punk', 'jam_pop', 'jam_rap', 'jam_8bit', 'jam_metal']);
-      else assert.ok(['sandstorm', 'necromancy', 'sunPlunder', 'bombardment', 'pirateLanding', 'powderKeg', 'rift', 'portal', 'chiHole', 'weaponRack', 'bronzeFormation', 'goldRush', 'desertTravel', 'minecartHeist', 'snowstorm', 'frostArmor', 'polarDomain', 'nightStorm', 'rainforestDrop', 'trapBombardment', 'mechCrisis', 'decaySun', 'tsunami', 'octopusParty', 'sharkAttack', 'thunder', 'turbulence', 'skyRaid'].includes(i.handler), i.handler);
+      else assert.ok(['sandstorm', 'necromancy', 'sunPlunder', 'bombardment', 'pirateLanding', 'powderKeg', 'rift', 'portal', 'chiHole', 'weaponRack', 'bronzeFormation', 'goldRush', 'desertTravel', 'minecartHeist', 'snowstorm', 'frostArmor', 'polarDomain', 'nightStorm', 'rainforestDrop', 'trapBombardment', 'mechCrisis', 'decaySun', 'tsunami', 'octopusParty', 'sharkAttack', 'hologramChoir', 'thunder', 'turbulence', 'skyRaid'].includes(i.handler), i.handler);
       for (const choice of [i, ...i.options]) assert.ok(choice.cost >= 1 && choice.cost <= w.resource.max, i.id);
     }
-    if (w.resource) assert.ok(w.resource.max <= 5, w.id);
+    assert.equal(w.resource?.max, 5, w.id);
     // every texture the tables name is shipped in mod/assets
     for (const tex of [w.resource?.texture, ...w.items.map(i => i.texture)].filter(Boolean)) {
       assert.ok(fs.existsSync(new URL('../mod/' + tex, import.meta.url)), tex);
@@ -230,6 +231,42 @@ test('economy: validation of zone, cooldown, cost', () => {
   assert.equal(e.validate('mummy', 1, 8).reason, 'brains');
   e.refund(ok.card);
   assert.equal(e.stats.zombiesPlaced, 0);
+});
+
+test('all worlds cap zombie energy at five through gains, spending and refunds', () => {
+  for (const world of buildTables(texts).worlds) {
+    const econ = new MatchEconomy(world);
+    assert.equal(econ.state().energy, 1, world.id);
+    for (let i = 0; i < 150; i++) econ.tick(1);
+    assert.equal(econ.state().energy, 5, world.id);
+    const brains = econ.brains;
+    econ.onPlantKilled(500);
+    econ.onMowerTriggered();
+    assert.equal(econ.energy, 5, world.id);
+    const skill = { id: 'skill', currency: 'energy', cost: 2 };
+    econ.commit(skill);
+    assert.equal(econ.energy, 3, world.id);
+    econ.onMowerTriggered();
+    assert.equal(econ.energy, 4, world.id);
+    econ.refund(skill);
+    assert.equal(econ.energy, 5, world.id);
+    assert.equal(econ.brains, brains, world.id);
+  }
+});
+
+test('old resource tables and serialized worlds cannot override the five-slot cap', () => {
+  for (const max of ['3', '9', '']) {
+    const resources = 'world,resource_id,start,max\negypt,scene_energy,8,' + max;
+    const world = buildTables({ ...texts, resources }).world('egypt');
+    assert.equal(world.resource.max, 5);
+    assert.equal(world.resource.start, 5);
+    const resource = { ...world.resource, max: Number(max), start: 8 };
+    const econ = new MatchEconomy({ ...world, resource });
+    assert.equal(econ.energy, 5);
+    econ.addEnergy(1);
+    assert.equal(econ.energy, 5);
+    assert.equal(resource.start, 8);
+  }
 });
 
 test('economy: scene energy from kills, passive, mower, capped', () => {

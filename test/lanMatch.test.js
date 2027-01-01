@@ -317,10 +317,18 @@ test('Egypt idol survives a socket reconnect, mirrors damage and pays once witho
   assert.equal(guest.match.state.result.stats.itemsUsed, 1);
 });
 
-test('Eighties peers retain the jam and the lock through reconnect, with no second cast or song restart', async t => {
+test('Eighties peers resume the jam and live holograms through reconnect without recasting or restarting', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   const starts = [], tracks = [];
+  let mounted = 0, closed = 0;
+  host.match.engine.hologramSources = () => [{ id: 'boss', lane: 2, x: 8.2, maxHp: 1000, type: 'zombossmech_eighties' }];
+  host.match.engine.prepareHologram = hp => ({
+    id: 'decoy',
+    mount(lane, x) { assert.equal(hp, 300); mounted++; },
+    read: () => ({ lane: 2, x: 6.8, eating: true }),
+    close() { closed++; },
+  });
   host.match.engine.createMusicParty = () => ({
     start(jam) { starts.push(jam); }, update() {}, close() { starts.push('end'); },
   });
@@ -346,13 +354,20 @@ test('Eighties peers retain the jam and the lock through reconnect, with no seco
   const mirror = guest.match.replica;
   await until(() => mirror.running && host.match.lawn.ready, 'Eighties begin');
   host.match.lawn.items.random = () => .5;
-  const [card] = tables.world('eighties').items;
+  const [card, choir] = tables.world('eighties').items;
   assert.ok((await guest.match.place(card, null, null, 'jam_rap')).ok);
   await until(() => { guest.game.tick(.2); return mirror.party?.jam === 'jam_rap'; }, 'party');
-  host.game.tick(12);
+  host.game.tick(10);
+  assert.ok((await guest.match.place(choir, null, null)).ok);
+  await until(() => { guest.game.tick(.2); return mirror.holograms?.length; }, 'choir');
+  host.game.tick(2);
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'party baseline');
+  assert.equal(mounted, 1);
+  const [copy] = mirror.holograms;
+  assert.deepEqual([copy.type, copy.lane, copy.x, copy.eating, mirror.playTime - copy.start],
+    ['zombossmech_eighties', 2, 6.8, true, 2]);
   assert.ok(Math.abs(mirror.party.until - mirror.playTime - 15.5) < 1e-8);
   assert.equal((await guest.match.place(card, null, null, 'jam_metal')).reason, 'party-active');
   assert.deepEqual(starts, ['jam_rap']);
@@ -360,11 +375,13 @@ test('Eighties peers retain the jam and the lock through reconnect, with no seco
   host.game.tick(15.5);
   host.game.interval();
   await until(() => { guest.game.tick(.2); return !mirror.party; }, 'party expiry');
+  assert.deepEqual(mirror.holograms, []);
+  assert.equal(closed, 1);
   assert.deepEqual(tracks, ['jam_rap', 'end']);
   assert.deepEqual(starts, tracks);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Eighties verdict');
-  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+  assert.equal(guest.match.state.result.stats.itemsUsed, 2);
 });
 
 test('Future peers share the mech boost and remaining green suns across a reconnect', async t => {

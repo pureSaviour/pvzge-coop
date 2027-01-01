@@ -1,4 +1,5 @@
 import { parseCsv } from './csv.js';
+import { sceneResource } from '../match/economy.js';
 
 export const DATA_FILES = {
   rules: 'data/rules.csv',
@@ -60,11 +61,11 @@ export function buildTables(texts) {
   for (const row of parseCsv(texts.resources || '')) {
     const world = byId.get(row.world);
     if (!world) { warnings.push(`scene_resources.csv: 未知世界 ${row.world}`); continue; }
-    world.resource = {
+    world.resource = sceneResource({
       id: row.resource_id || 'scene_energy', name: row.name_zh || '场景资源', nameEn: row.name_en || 'Energy', icon: row.icon || '✨',
-      start: num(row.start), max: num(row.max, 200), passive: num(row.passive_per_30s), killRatio: num(row.kill_plant_ratio, 0.2),
+      start: num(row.start), passive: num(row.passive_per_30s), killRatio: num(row.kill_plant_ratio, 0.2),
       mowerBonus: num(row.mower_bonus), texture: row.texture || null,
-    };
+    });
   }
 
   for (const row of parseCsv(texts.items || '')) {

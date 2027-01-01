@@ -19,6 +19,7 @@ const game = JSON.parse(fs.readFileSync(new URL('../docs/game-ids.json', import.
 test('native seed bank uses an independent visible scene item bar in each world', () => {
   const expected = { dark: ['fog', 'potions'], dino: ['dinosaur'], egypt: ['sandstorm', 'raise_dead', 'sun_plunder'], pirate: ['pirate_cannon', 'pirate_landing', 'powder_keg'],
     kongfu: ['black_hole', 'weapon_rack', 'bronze_formation'],
+    eighties: ['music_party', 'hologram_choir'],
     cowboy: ['gold_rush', 'desert_travel', 'minecart_heist'], iceage: ['snowstorm', 'frost_armor', 'polar_domain'], lostcity: ['night_storm', 'rainforest_drop', 'trap_bombardment'], modern: ['time_rift', 'portal'] };
   for (const [id, items] of Object.entries(expected)) {
     const world = tables.world(id);

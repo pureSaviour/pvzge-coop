@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { NativeHud } from '../mod/src/game/nativeHud.js';
+import { LevelLauncher, ROLE_LAWN, ROLE_REPLICA } from '../mod/src/game/level.js';
 import { NativeLawn } from '../mod/src/game/nativeLawn.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { PVP_FOG, watchFogTargets, lightenReplicaFog } from '../mod/src/game/nativeFog.js';
@@ -15,6 +16,61 @@ function useModules(t, modules) {
   globalThis.System = { get: path => modules[path.split('/').at(-1)] };
   t.after(() => { globalThis.System = previous; });
 }
+
+test('only zombie levels get five native energy slots regardless of plant-food upgrades', async t => {
+  const LevelPlay = {};
+  class PlantFoodCount {
+    onLoad() { this.maxCount = LevelPlay.BasePFSlotcount; }
+    setPlantFoodNum(n) { this.count = Math.min(n, this.maxCount); }
+  }
+  useModules(t, { 'PlantFoodCount.ts': { PlantFoodCount }, 'levelController.ts': { LevelPlay } });
+  const original = PlantFoodCount.prototype.onLoad;
+  const world = { id: 'egypt', rules: {}, zombies: [], resource: { max: 5 } };
+  let loaded, meter;
+  const ctx = { levels: { onLevelLoaded(cb) { loaded = cb; return () => {}; } } };
+  const engine = {
+    async startCustomLevel() {
+      meter = new PlantFoodCount();
+      meter.onLoad();
+      loaded();
+      return { ok: true };
+    },
+  };
+  const launcher = new LevelLauncher({ ctx, engine });
+  for (const unlocked of [3, 4, 5]) {
+    LevelPlay.BasePFSlotcount = unlocked;
+    for (const role of [ROLE_REPLICA, ROLE_LAWN]) {
+      launcher.prepare(world, role);
+      await launcher.launch();
+      meter.setPlantFoodNum(5);
+      assert.equal(meter.count, role === ROLE_REPLICA ? 5 : unlocked);
+      assert.equal(LevelPlay.BasePFSlotcount, unlocked);
+      assert.equal(PlantFoodCount.prototype.onLoad, original);
+      launcher.restore();
+    }
+  }
+});
+
+test('a failed level or meter load restores the native slot count and constructor hook', async t => {
+  const LevelPlay = { BasePFSlotcount: 3 };
+  class PlantFoodCount {
+    onLoad() { throw new Error('meter failed'); }
+  }
+  useModules(t, { 'PlantFoodCount.ts': { PlantFoodCount }, 'levelController.ts': { LevelPlay } });
+  const original = PlantFoodCount.prototype.onLoad;
+  const ctx = { levels: { onLevelLoaded() { return () => {}; } } };
+  for (const loadMeter of [false, true]) {
+    const engine = { startCustomLevel() {
+      if (loadMeter) new PlantFoodCount().onLoad();
+      return { ok: false, reason: 'level failed' };
+    } };
+    const launcher = new LevelLauncher({ ctx, engine });
+    launcher.prepare({ id: 'pirate', rules: {}, zombies: [], resource: { max: 5 } }, ROLE_REPLICA);
+    await assert.rejects(launcher.launch(), loadMeter ? /meter failed/ : /level failed/);
+    assert.equal(LevelPlay.BasePFSlotcount, 3);
+    assert.equal(PlantFoodCount.prototype.onLoad, original);
+  }
+});
 
 test('PvP hides the speed button on both sides and the native shortcut cannot toggle speed', t => {
   const speed = { gamingSpeed: 1.5 };

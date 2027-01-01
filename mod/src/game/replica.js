@@ -15,6 +15,7 @@ import { readTumbleweeds } from './desert.js';
 import { readMinecarts } from './minecart.js';
 import { readCrisisEnd } from './future.js';
 import { readParty } from './eighties.js';
+import { choirTypes, readChoir, interpolateChoir } from './hologramChoir.js';
 import { readTrapDrop } from './trapBombardment.js';
 import { readFlights } from './rainforestDrop.js';
 import { readSkyRaids, HOVER_COL, TRANSPORT } from './skyRaid.js';
@@ -54,6 +55,7 @@ export class Replica {
     this.hasPolar = world?.items?.some(item => item.handler === 'polarDomain');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
     this.hasParty = world?.items?.some(item => item.handler === 'musicParty');
+    if (world?.items?.some(item => item.handler === 'hologramChoir')) this.choirTypes = choirTypes(world);
     this.hasAirdrop = world?.items?.some(item => item.handler === 'rainforestDrop');
     this.hasSkyRaid = world?.items?.some(item => item.handler === 'skyRaid');
     this.hasLostCityTraps = world?.id === 'lostcity';
@@ -142,6 +144,7 @@ export class Replica {
     this.idol = null;
     this.tumbleweeds = [];
     this.minecarts = [];
+    this.holograms = [];
     this.polarUntil = null;
     this.crisisUntil = null;
     this.syncParty(null);
@@ -498,6 +501,7 @@ export class Replica {
       this.sunDrops?.interpolate?.(next?.sunDrops, next?.at, this.playTime);
       this.projectiles?.interpolate?.(next?.projectiles, next?.at, this.playTime);
       this.mowers?.interpolate?.(next?.mowerFrames, next?.at, this.playTime);
+      if (this.holograms?.length && next?.choir) interpolateChoir(this.holograms, next.choir, this.playTime);
     }
     for (const [id, entry] of this.byRemote) {
       entry.plant?.speed((entry.rate ?? 1) * this.playbackScale);
@@ -558,6 +562,10 @@ export class Replica {
     if (this.hasPolar) this.polarUntil = readPolarEnd(msg.sceneItems?.polarDomain, msg.at);
     if (this.hasCrisis) this.crisisUntil = readCrisisEnd(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasParty) this.syncParty(readParty(msg.sceneItems?.musicParty, msg.at));
+    if (this.choirTypes) {
+      const frames = msg.choir instanceof Map ? msg.choir : readChoir(msg.sceneItems?.hologramChoir, msg.at, this.choirTypes);
+      this.holograms = [...frames.values()];
+    }
     if (this.hasThunder) {
       const charges = msg.sceneItems?.thunder;
       if (Array.isArray(charges) && (charges.length || this.charges)) {
@@ -674,6 +682,7 @@ export class Replica {
     this.latestTime = Math.max(this.latestTime, msg.at);
     if (msg.k === M.SNAP || msg.k === M.MOVED) msg = { ...msg, entities: decodeEntities(msg) };
     if (msg.k === M.SNAP) {
+      if (this.choirTypes) msg.choir = readChoir(msg.sceneItems?.hologramChoir, msg.at, this.choirTypes);
       this.stats.snapshots++;
       if (this.playTime == null || msg.baseline || msg.at - this.playTime > MAX_PLAYBACK_LAG) {
         this.stats.resets++;

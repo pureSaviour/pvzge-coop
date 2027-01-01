@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.33**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **8**，联机助手 **0.4.4**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.35**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **8**，联机助手 **0.4.4**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -133,6 +133,7 @@ type EntityTuple = [
 | `sceneItems.lostCityTraps` | `number[8]` | 各机关剩余冷却毫秒数。前 5 项为第 9 列从上到下的火焰，后 3 项依次为左上、左下和第 3 行第 3 列的滚石。0 表示就绪。重复快照不重播，冷却再次增加时重新触发。 |
 | `sceneItems.rainforestDrop` | `{age, cells: [lane, col][] }[]` | 每架飞机分别计时，`age` 是施放后经过的草坪秒数。每组 4 个不同格子，行索引 0–4，列索引 2–5。副本用 `at - age` 还原起飞时间，字段省略时移除特效。落地单位通过常规实体消息同步。 |
 | `sceneItems.musicParty` | `{jam, playing, left}` | `jam` 为选定的 `jam_punk`、`jam_pop`、`jam_rap`、`jam_8bit` 或 `jam_metal`。`playing` 是原生当前曲风，音箱僵尸可临时切换到 `jam_ballad`，独奏期间仍按 `jam` 保留朋克、流行或重金属的移速倍率。`left` 是剩余草坪秒数（最多 30）。省略时恢复音乐并解锁技能。 |
+| `sceneItems.hologramChoir` | `[id, type, lane, x, eating, age, burst][]` | 分身序号、本体型号、行、浮点列坐标、啃食状态、生成后秒数和击破后秒数。存活期间 `burst` 为 `null`，最多持续 6 秒。击破后只播放 0.75 秒音符。省略时移除所有分身。 |
 | `sceneItems.polarDomain` | `{left}` | 极寒领域剩余的对局秒数，范围为 (0, 15]。副本按 `at + left` 还原结束时间，缺省或无效时清除领域。 |
 | `sceneItems.mechCrisis` | `{left}` | 智械危机剩余的草坪秒数，每次施放追加 5 秒。副本按本帧 `at + left` 还原结束时间，省略时清除倒计时。兼容旧版的 `{age}` 单次施放计时。 |
 | `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
@@ -218,6 +219,7 @@ type EntityTuple = [
 | `canPlaceWeaponRack(lane, col)` | 通过 `LnC.tombable(true, false)` 检查地形和已有物件，另行检查生成状态和各层植物能否顶飞。道具层通过 `min_col` 限定候选列。 |
 | `lilyPadColumn(lane, col)` | 根据水域、自由放置开关和原生 `LevelPlay.maxTideDistance` 判断该列的地形是否允许莲叶，忽略冷却和临时占位。无法读取原生状态时返回 `undefined`，海啸按关卡的 `StartingWaveLocation` 回退。 |
 | `loadSharkModel()` | 异步读取本机 `zombossmech_beach` 预制体的 `sharkPF`，返回按行创建模型的函数。模型通过 `update(pose)` 定位并播放动画，`close()` 销毁实例。若本机缺少对应资源，则使用画布动画。 |
+| `hologramSources()`、`prepareHologram(hp)`、`loadHologramModel(type)` | 植物端扫描己方单位，按每只本体的最大血量创建独立受击目标。`mount(lane, x)` 入场，`read()` 返回位置和啃食状态，返回空值时视为击破。两端用 `update(frame, age, color)` 播放模型，`close()` 释放实例。 |
 | `prepareOctopus()`、`canBindOctopus(lane, col)` | 施放前预加载原生章鱼模型，逐格判断所有植物能否被捆绑。没有合格目标时技能返回 `no-target` 并退还消耗。 |
 | `spawnOctopus(lane, col, replica)` | 植物端检查保护伞并调用原生 `octopusSpawn()`。镜像端等待目标植物加载，不重复触发拦截。返回支持受击、生命值校正和解缚的章鱼句柄。 |
 | `prepareWeaponRacks(types)` | 若 GE 提供资源加载接口，在顶飞植物前加载本次抽到的装备。加载失败时中止施放并退费。 |
@@ -248,7 +250,7 @@ type EntityTuple = [
 | --- | --- |
 | [`rules.csv`](../mod/data/rules.csv) | `world, stage, mowers, enabled, night` 及起始资源、计时和放置配置。`brain_rates` 用 `\|` 分隔六档每秒收入。`zombie_cooldown_rate` 为僵尸卡冷却速度倍率，当前为 1.3。加载卡表时用 `cooldown_s` 除以该倍率，助手和客户端使用同一结果。`plant_max_col` 当前用于机器人种植。 |
 | [`zombies.csv`](../mod/data/zombies.csv) | `world, zombie_id, brain_cost, cooldown_s, unlock_s, order, enabled`。 |
-| [`scene_resources.csv`](../mod/data/scene_resources.csv) | `world, resource_id, start, max, passive_per_30s, kill_plant_ratio, mower_bonus, icon, texture`，另有显示名。场景道具世界采用 `0–5` 格能量。 |
+| [`scene_resources.csv`](../mod/data/scene_resources.csv) | `world, resource_id, start, max, passive_per_30s, kill_plant_ratio, mower_bonus, icon, texture`，另有显示名。所有世界的僵尸方能量上限固定为 5 格，保留 `max` 列以兼容旧表。 |
 | [`scene_items.csv`](../mod/data/scene_items.csv) | `world, item_id, target, min_col, handler, entity_type, param, cost, cooldown_s, unlock_s, order, texture, placements, option_cooldowns`，另有显示名和 `icon`。配置了资源的世界才可使用这些道具卡。 |
 | [`scene_item_options.csv`](../mod/data/scene_item_options.csv) | `world + item_id` 关联道具，`option_id` 在该道具内唯一。选项可覆盖 `cost, cooldown_s, unlock_s, entity_type, param`，行序控制菜单顺序。 |
 
@@ -272,6 +274,8 @@ type EntityTuple = [
 冰河世纪的「暴风雪」使用 `snowstorm`，目标为 `none`，每次消耗 1 点能量。配置表中 `entity_type` 为 `iceage_armor1`。双股寒风扫过全部五行，雪卷从零基列区间 [3, 5) 取落点。见[冰河测试](../test/iceage.test.js)。
 
 冰河世纪的「极寒领域」使用 `polar_domain`、`handler = polarDomain`、`target = none`。开局 20 秒解锁，消耗 2 点能量，冷却 25 秒，作用 15 秒。见[领域测试](../test/polarDomain.test.js)。
+
+炫光魔音游的「假唱天团」使用 `hologram_choir`、`handler = hologramChoir`、`target = none`。开局可用，消耗 1 点能量，冷却 15 秒。无目标时返回 `no-target` 并退还消耗。见[分身测试](../test/hologramChoir.test.js)。
 
 冰河世纪的「冰霜铠甲」使用 `frost_armor`、`handler = frostArmor`、`target = none`。施放消耗 2 点能量，成功后立即上报快照。火焰按 `CharacterManager.ZombieDamageType.fire` 识别。
 

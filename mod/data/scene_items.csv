@@ -22,6 +22,7 @@
 #          rainforestDrop = 探险飞机在左起第 3–6 列随机挑选四个不同格子，每格空投一只普通探宝僵尸
 #          mechCrisis = 僵尸方机械单位（含僵王）血量、攻速、移速、攻击力、防御力提高 50%，免疫脉冲黄桃，每次追加 5 秒，属性不叠加
 #          musicParty = 播放原版音乐，己方僵尸（含僵王）血量、攻速、攻击力提高 50%，期间不能再次使用
+#          hologramChoir = 每只己方僵尸在前方一格投影一个零伤害分身，生命为本体上限的 30%，持续 6 秒
 #          decaySun = 左侧四列随机降下四颗绿阳光，僵尸方点击后该格每株植物受到 700 点伤害（击杀不回能量），未点击的每颗落地时获得 50 脑子
 #          thunder = 原生雷电波次，param 为连锁格数上限；turbulence = 全场气流 3 秒，飞行植物再眩晕 1 秒
 #          skyRaid = 选中一行，运输机悬停于第 7 列，第 2、5、8 秒各投放两只伞兵小鬼
@@ -61,6 +62,7 @@ sky,thunder,电闪雷鸣,⛈️,1,12,15,none,0,thunder,,3,1,assets/sky/thunder.p
 sky,turbulence,气流紊乱,🌪️,2,20,15,none,0,turbulence,,,2,assets/sky/turbulence.png
 sky,sky_raid,空降奇袭,🪂,2,30,15,lane,0,skyRaid,sky_dropship,,3,assets/sky/sky_raid.png
 eighties,music_party,音乐派对,🎶,2,40,20,none,0,musicParty,,,1,assets/eighties/music_party.png
+eighties,hologram_choir,假唱天团,👻,1,15,0,none,0,hologramChoir,,,3,assets/eighties/hologram_choir.png
 dino,dinosaur,召唤恐龙,🦖,1,20,30,lane,0,dino,,,1,assets/dino/dinosaur.png,1,1
 modern,time_rift,时空裂缝,🌀,1,15,20,none,0,rift,,,1
 modern,portal,传送门,🚪,1,12,15,cell,4,portal,,,2,,2

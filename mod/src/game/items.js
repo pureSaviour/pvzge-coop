@@ -17,6 +17,7 @@ import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
 import { JAMS, PARTY, partyDuration } from './eighties.js';
+import { HologramChoir } from './hologramChoir.js';
 import { POLAR_SECONDS } from './polarDomain.js';
 import { SNOWSTORM_DELAY } from './iceage.js';
 import { NightStorm } from './lostCity.js';
@@ -114,6 +115,7 @@ const EFFECTS = new Map([
   ['skyRaid', { use: (items, card, lane) => items.skyRaid.cast(lane) }],
   ['mechCrisis', { use: items => items.mechCrisis() }],
   ['musicParty', { use: (items, card) => items.musicParty(card.option) }],
+  ['hologramChoir', { use: items => items.choir.cast() }],
   ['powderKeg', { use: (items, card, lane, col, seq, targetId) => items.armKeg(lane, col, card.param, targetId) }],
   ['pirateLanding', { use: items => items.summonWave(PIRATE_LANDING_WAVE, PIRATE_LANDING_PLACEMENTS) }],
   ['goldRush', { use: items => items.goldRush() }],
@@ -212,6 +214,7 @@ export class SceneItems {
     this.noEnergyKills = new Set();
     this.handlers = new Set(world?.items?.map(item => item.handler));
     if (this.handlers.has('minecartHeist')) this.minecart = new MinecartHeist(this);
+    if (this.handlers.has('hologramChoir')) this.choir = new HologramChoir(this);
     if (this.handlers.has('octopusParty')) this.octopusParty = new OctopusParty(this);
     if (this.handlers.has('sharkAttack')) this.sharkAttack = new SharkAttack(this);
     if (this.handlers.has('trapBombardment')) this.trapBombardment = new TrapBombardment(this);
@@ -246,6 +249,7 @@ export class SceneItems {
     if (this.sunPlunder?.idol) scene.sunPlunder = this.sunPlunder.snapshot();
     if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
     if (this.minecart?.carts.length) scene.minecartHeist = this.minecart.snapshot();
+    if (this.choir?.frames.length) scene.hologramChoir = this.choir.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
     if (this.polar) scene.polarDomain = { left: this.polar.until - this.now() };
     if (this.crisisUntil != null) scene.mechCrisis = { left: this.crisisUntil - this.now() };
@@ -290,6 +294,7 @@ export class SceneItems {
     this.modern?.close();
     this.desert?.close();
     this.minecart?.close();
+    this.choir?.close();
     this.tsunamis.length = 0;
     this.octopusParty?.close();
     if (this.sharkAttack) this.sharkAttack.sharks.length = 0;
@@ -323,6 +328,7 @@ export class SceneItems {
     if (this.party) this.updateParty();
     this.modern?.tick();
     this.minecart?.tick();
+    this.choir?.tick();
     this.desert?.tick();
     // Only running lawn time advances these waves, including across a reconnect.
     while (this.pendingWaves.length && this.pendingWaves[0].at <= this.now() + 1e-8) {
