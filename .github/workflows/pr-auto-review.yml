@@ -1,0 +1,248 @@
+name: PR Auto Review
+
+on:
+  workflow_run:
+    workflows: ["PR CI"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR 编号"
+        required: true
+        type: string
+      force:
+        description: "即使当前提交已有审查记录也强制重审"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+
+concurrency:
+  group: pr-auto-review-${{ github.event.workflow_run.head_sha || github.event.inputs.pr_number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    name: Resolve PR & Review Mode
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      pr_number: ${{ steps.resolve.outputs.pr_number }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      author: ${{ steps.resolve.outputs.author }}
+      trusted: ${{ steps.resolve.outputs.trusted }}
+      ci_ok: ${{ steps.resolve.outputs.ci_ok }}
+      ci_run_id: ${{ steps.resolve.outputs.ci_run_id }}
+      mode: ${{ steps.resolve.outputs.mode }}
+      force: ${{ steps.resolve.outputs.force }}
+    steps:
+      - name: Determine PR metadata and mode
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WORKFLOW_RUN_PRS: ${{ toJson(github.event.workflow_run.pull_requests) }}
+          INPUT_PR: ${{ github.event.inputs.pr_number }}
+          INPUT_FORCE: ${{ github.event.inputs.force }}
+          TRUSTED_AUTHORS: ${{ vars.AUTO_REVIEW_TRUSTED_AUTHORS || 'pureSaviour,cxl151' }}
+          AUTO_REVIEW_RUNNER: ${{ vars.AUTO_REVIEW_RUNNER || '' }}
+          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY != '' && 'true' || 'false' }}
+          HAS_OPENAI_KEY: ${{ secrets.OPENAI_API_KEY != '' && 'true' || 'false' }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
+
+            function ghJson(endpoint) {
+              const out = execFileSync("gh", ["api", endpoint], { encoding: "utf8" });
+              return JSON.parse(out);
+            }
+
+            function setOut(k, v) {
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v ?? ""}\n`);
+            }
+
+            const repo = process.env.REPO;
+            let prNumber = "";
+            let headSha = "";
+            let ciRunId = "";
+            let ciOk = false;
+            const force = process.env.INPUT_FORCE === "true" ? "true" : "false";
+
+            if (process.env.EVENT_NAME === "workflow_dispatch") {
+              prNumber = String(process.env.INPUT_PR || "").trim();
+              const pr = ghJson(`repos/${repo}/pulls/${prNumber}`);
+              headSha = pr.head?.sha || "";
+              const runs = ghJson(`repos/${repo}/actions/workflows/pr-ci.yml/runs?head_sha=${encodeURIComponent(headSha)}&per_page=5`);
+              const latest = (runs.workflow_runs || []).find(r => r.status === "completed");
+              if (latest) {
+                ciRunId = String(latest.id);
+                ciOk = latest.conclusion === "success";
+              }
+            } else {
+              ciRunId = String(process.env.WORKFLOW_RUN_ID || "");
+              headSha = String(process.env.WORKFLOW_RUN_SHA || "");
+              ciOk = process.env.WORKFLOW_RUN_CONCLUSION === "success";
+              const eventPrs = JSON.parse(process.env.WORKFLOW_RUN_PRS || "[]");
+              if (eventPrs.length > 0) {
+                prNumber = String(eventPrs[0].number);
+              } else if (headSha) {
+                // Fork PRs may have an empty pull_requests array in workflow_run payloads.
+                const openPrs = ghJson(`repos/${repo}/pulls?state=open&per_page=50`);
+                const match = openPrs.find(p => p.head?.sha === headSha);
+                if (match) prNumber = String(match.number);
+              }
+            }
+
+            if (!prNumber) {
+              console.log("未找到关联的 open PR，跳过。");
+              setOut("trusted", "false");
+              setOut("mode", "skip");
+              process.exit(0);
+            }
+
+            const pr = ghJson(`repos/${repo}/pulls/${prNumber}`);
+            if (pr.state !== "open" || pr.draft) {
+              console.log(`PR #${prNumber} 状态为 ${pr.state}${pr.draft ? " (draft)" : ""}，跳过。`);
+              setOut("trusted", "false");
+              setOut("mode", "skip");
+              process.exit(0);
+            }
+            if (!headSha) headSha = pr.head?.sha || "";
+            const author = pr.user?.login || "";
+            const allow = new Set(
+              (process.env.TRUSTED_AUTHORS || "pureSaviour,cxl151")
+                .split(",")
+                .map(s => s.trim().toLowerCase())
+                .filter(Boolean),
+            );
+            const trusted = allow.has(author.toLowerCase());
+
+            let mode = "skip";
+            if (!trusted) {
+              mode = "skip";
+            } else if (!ciOk) {
+              mode = "ci-only-reject";
+            } else if (process.env.AUTO_REVIEW_RUNNER === "self-hosted-agy") {
+              mode = "agy-cli";
+            } else if (process.env.HAS_GEMINI_KEY === "true" || process.env.HAS_OPENAI_KEY === "true") {
+              mode = "api";
+            } else {
+              mode = "ci-only";
+            }
+
+            setOut("pr_number", prNumber);
+            setOut("head_sha", headSha);
+            setOut("author", author);
+            setOut("trusted", String(trusted));
+            setOut("ci_ok", String(ciOk));
+            setOut("ci_run_id", ciRunId);
+            setOut("mode", mode);
+            setOut("force", force);
+            console.log(`Resolved PR #${prNumber} (${headSha.slice(0, 7)}) by ${author}: trusted=${trusted}, ciOk=${ciOk}, mode=${mode}`);
+          '
+
+  review-cloud:
+    name: Automated PR Review (Cloud)
+    needs: decide
+    if: >-
+      needs.decide.outputs.trusted == 'true' &&
+      (needs.decide.outputs.mode == 'ci-only-reject' ||
+       needs.decide.outputs.mode == 'api' ||
+       needs.decide.outputs.mode == 'ci-only')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted main branch scripts
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download PR CI report artifact
+        if: needs.decide.outputs.ci_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-ci-report
+          run-id: ${{ needs.decide.outputs.ci_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .ci-report
+
+      - name: Run automated review
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.decide.outputs.pr_number }}
+          PR_HEAD_SHA: ${{ needs.decide.outputs.head_sha }}
+          CI_REPORT_PATH: .ci-report/pr-ci-report.json
+          TRUSTED_AUTHORS: ${{ vars.AUTO_REVIEW_TRUSTED_AUTHORS || 'pureSaviour,cxl151' }}
+          AUTO_MERGE: ${{ vars.AUTO_MERGE_ENABLED || 'true' }}
+          REVIEW_MODE: ${{ needs.decide.outputs.mode == 'ci-only-reject' && 'ci-only' || needs.decide.outputs.mode }}
+          FORCE_REVIEW: ${{ needs.decide.outputs.force }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL || '' }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL || '' }}
+        run: node scripts/ai-pr-review.mjs
+
+  review-self-hosted-agy:
+    name: Automated PR Review (Self-hosted agy)
+    needs: decide
+    if: >-
+      needs.decide.outputs.trusted == 'true' &&
+      needs.decide.outputs.ci_ok == 'true' &&
+      needs.decide.outputs.mode == 'agy-cli'
+    runs-on: [self-hosted, agy-reviewer]
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted main branch scripts
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Checkout PR head for inspection
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ needs.decide.outputs.pr_number }}/head
+          path: pr-checkout
+          persist-credentials: false
+
+      - name: Download PR CI report artifact
+        if: needs.decide.outputs.ci_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-ci-report
+          run-id: ${{ needs.decide.outputs.ci_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .ci-report
+
+      - name: Run official agy CLI review
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.decide.outputs.pr_number }}
+          PR_HEAD_SHA: ${{ needs.decide.outputs.head_sha }}
+          CI_REPORT_PATH: .ci-report/pr-ci-report.json
+          TRUSTED_AUTHORS: ${{ vars.AUTO_REVIEW_TRUSTED_AUTHORS || 'pureSaviour,cxl151' }}
+          AUTO_MERGE: ${{ vars.AUTO_MERGE_ENABLED || 'true' }}
+          REVIEW_MODE: agy-cli
+          FORCE_REVIEW: ${{ needs.decide.outputs.force }}
+          PR_CHECKOUT_DIR: ${{ github.workspace }}/pr-checkout
+        run: node scripts/ai-pr-review.mjs

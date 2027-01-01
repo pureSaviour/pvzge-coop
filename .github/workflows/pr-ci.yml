@@ -1,0 +1,126 @@
+name: PR CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test, Build & Static Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout PR merge commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check git diff formatting
+        id: diff_check
+        continue-on-error: true
+        run: git diff --check origin/main...HEAD
+
+      - name: Run unit tests
+        id: test
+        continue-on-error: true
+        run: npm test
+
+      - name: Run build
+        id: build
+        continue-on-error: true
+        run: npm run build
+
+      - name: Run static PR checks
+        id: pr_check
+        continue-on-error: true
+        run: node scripts/pr-check.mjs --base origin/main --json pr-check.json
+
+      - name: Assemble CI report
+        if: always()
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DIFF_OUTCOME: ${{ steps.diff_check.outcome }}
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          PR_CHECK_OUTCOME: ${{ steps.pr_check.outcome }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const diffCheckOk = process.env.DIFF_OUTCOME === "success";
+            const testOk = process.env.TEST_OUTCOME === "success";
+            const buildOk = process.env.BUILD_OUTCOME === "success";
+            let prCheck = null;
+            if (fs.existsSync("pr-check.json")) {
+              prCheck = JSON.parse(fs.readFileSync("pr-check.json", "utf8"));
+            } else {
+              prCheck = { ok: false, summary: "pr-check.json 未生成", checks: {} };
+            }
+            const prCheckOk = process.env.PR_CHECK_OUTCOME === "success" && prCheck.ok === true;
+            const ciOk = diffCheckOk && testOk && buildOk && prCheckOk;
+            const report = {
+              prNumber: Number(process.env.PR_NUMBER),
+              headSha: process.env.HEAD_SHA,
+              author: process.env.PR_AUTHOR,
+              ciOk,
+              diffCheckOk,
+              testOk,
+              buildOk,
+              prCheckOk,
+              prCheck,
+              runUrl: process.env.RUN_URL,
+            };
+            fs.writeFileSync("pr-ci-report.json", JSON.stringify(report, null, 2) + "\n");
+            const lines = [
+              "### PR CI 汇总",
+              `- git diff --check: ${diffCheckOk ? "✅" : "❌"}`,
+              `- npm test: ${testOk ? "✅" : "❌"}`,
+              `- npm run build: ${buildOk ? "✅" : "❌"}`,
+              `- npm run pr:check: ${prCheckOk ? "✅" : "❌"}`,
+            ];
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            }
+            console.log(lines.join("\n"));
+          '
+
+      - name: Upload CI report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-ci-report
+          path: pr-ci-report.json
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Fail job if any check failed
+        if: always()
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync("pr-ci-report.json", "utf8"));
+            if (!r.ciOk) {
+              console.error("PR CI 未全部通过，详情见 pr-ci-report.json 与上方各步骤日志。");
+              process.exit(1);
+            }
+          '
